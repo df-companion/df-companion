@@ -646,6 +646,23 @@ class Database:
         ).fetchone()
         return self._row_to_price_cache(row) if row is not None else None
 
+    def get_price_cache_summary(
+        self, trade_zone: Optional[str] = None
+    ) -> tuple[int, Optional[float]]:
+        zone = str(trade_zone or "").strip()
+        if zone:
+            row = self._conn.execute(
+                "SELECT COUNT(*), MAX(updated_at) FROM price_cache WHERE trade_zone = ?",
+                (zone,),
+            ).fetchone()
+        else:
+            row = self._conn.execute(
+                "SELECT COUNT(*), MAX(updated_at) FROM price_cache"
+            ).fetchone()
+        if row is None:
+            return 0, None
+        return int(row[0] or 0), float(row[1]) if row[1] is not None else None
+
     def list_price_cache(
         self, trade_zone: Optional[str] = None
     ) -> list[PriceCacheRecord]:

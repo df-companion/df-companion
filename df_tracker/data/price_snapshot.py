@@ -99,13 +99,13 @@ class PriceSnapshotClient:
         self._fetch = fetch_fn or _default_fetch
         self._clock = clock
 
-    def sync_zone(self, trade_zone: str = "Outpost Zone") -> int:
+    def sync_zone(self, trade_zone: str = "Outpost Zone", *, force: bool = False) -> int:
         if not self._url_template:
             return 0
         slug = zone_to_slug(trade_zone)
         url = self._url_template.format(zone_slug=slug)
         etag_key = f"price_snapshot_etag_{slug}"
-        saved_etag = self._db.get_setting(etag_key, None)
+        saved_etag = None if force else self._db.get_setting(etag_key, None)
 
         try:
             status, body, new_etag = self._fetch(
@@ -150,19 +150,28 @@ class BackgroundSnapshotSync:
         self._interval = max(60.0, float(interval_seconds))
         self._fetch = fetch_fn
         self._stop_event = threading.Event()
+        self._wake_event = threading.Event()
+        self._force_next = False
         self._thread: Optional[threading.Thread] = None
 
     def start(self) -> None:
         if not self._url_template or (self._thread is not None and self._thread.is_alive()):
             return
         self._stop_event.clear()
+        self._wake_event.clear()
         self._thread = threading.Thread(
             target=self._run, name="df-tracker-snapshot-sync", daemon=True
         )
         self._thread.start()
 
+    def trigger_now(self, *, force: bool = True) -> None:
+        if force:
+            self._force_next = True
+        self._wake_event.set()
+
     def stop(self, timeout: float = 2.0) -> None:
         self._stop_event.set()
+        self._wake_event.set()
         if self._thread is not None and self._thread.is_alive():
             self._thread.join(timeout=timeout)
 
@@ -175,12 +184,15 @@ class BackgroundSnapshotSync:
                 fetch_fn=self._fetch,
             )
             while not self._stop_event.is_set():
+                force = self._force_next
+                self._force_next = False
+                self._wake_event.clear()
                 try:
-                    updated = client.sync_zone(self._zone_provider())
-                    if updated > 0 and not self._stop_event.is_set():
+                    updated = client.sync_zone(self._zone_provider(), force=force)
+                    if (updated > 0 or force) and not self._stop_event.is_set():
                         self._on_updated()
                 except Exception:
                     pass
-                self._stop_event.wait(self._interval)
+                self._wake_event.wait(self._interval)
         finally:
             db.close()

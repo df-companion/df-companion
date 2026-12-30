@@ -328,6 +328,7 @@ class DFTrackerApp(QObject):
         self.refresh_history()
         self._refresh_timers_ui()
         self._refresh_live_views()
+        self._refresh_snapshot_status()
 
         self.detect_game_window()
         self._follow_game_window()
@@ -480,6 +481,7 @@ class DFTrackerApp(QObject):
         d.auto_hide_changed.connect(self.set_auto_hide_unfocused)
         d.auto_session_changed.connect(self.set_auto_session_inner_city)
         d.trade_zone_changed.connect(self.set_trade_zone)
+        d.sync_price_snapshot_requested.connect(self.sync_price_snapshot_now)
         d.live_market_lookup_changed.connect(self.set_live_market_lookup)
         d.poll_interval_changed.connect(self.set_poll_interval)
         d.live_window_changed.connect(self.set_live_window_seconds)
@@ -646,6 +648,21 @@ class DFTrackerApp(QObject):
         self.valuation_engine.recalculate_all()
         self._refresh_loot_views()
         self._refresh_live_views()
+        self._refresh_snapshot_status()
+
+    def _refresh_snapshot_status(self) -> None:
+        zone = str(self._settings.get("trade_zone") or "Outpost Zone")
+        count, last_updated = self.db.get_price_cache_summary(zone)
+        self.dashboard.set_snapshot_status(count, last_updated, zone, syncing=False)
+
+    def sync_price_snapshot_now(self) -> None:
+        zone = str(self._settings.get("trade_zone") or "Outpost Zone")
+        if self._snapshot_sync is not None:
+            count, last_updated = self.db.get_price_cache_summary(zone)
+            self.dashboard.set_snapshot_status(count, last_updated, zone, syncing=True)
+            self._snapshot_sync.trigger_now(force=True)
+        else:
+            self._refresh_snapshot_status()
 
     def set_live_market_lookup(self, enabled: bool) -> None:
         self._save_setting("live_market_lookup", bool(enabled))
@@ -983,6 +1000,7 @@ class DFTrackerApp(QObject):
         self.valuation_engine.recalculate_all()
         self._refresh_loot_views()
         self._refresh_live_views()
+        self._refresh_snapshot_status()
 
     def _on_loot_status(self, state: str, message: str) -> None:
         if self._shutting_down:

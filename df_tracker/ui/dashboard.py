@@ -523,6 +523,7 @@ class DashboardWindow(QMainWindow):
     auto_hide_changed = Signal(bool)
     auto_session_changed = Signal(bool)
     trade_zone_changed = Signal(str)
+    sync_price_snapshot_requested = Signal()
     live_market_lookup_changed = Signal(bool)
     poll_interval_changed = Signal(float)
     live_window_changed = Signal(int)
@@ -1388,6 +1389,18 @@ class DashboardWindow(QMainWindow):
         self.trade_zone_combo.currentIndexChanged.connect(self._on_trade_zone_changed)
         market_form.addRow("Trade Zone:", self.trade_zone_combo)
 
+        snapshot_row = QHBoxLayout()
+        snapshot_row.setSpacing(8)
+        self.snapshot_status_label = QLabel("0 items cached · click Sync Now", market_group)
+        self.snapshot_status_label.setProperty("role", "muted")
+        self.snapshot_status_label.setWordWrap(True)
+        snapshot_row.addWidget(self.snapshot_status_label, 1)
+        self.sync_snapshot_button = QPushButton("Sync Now", market_group)
+        self.sync_snapshot_button.setFixedWidth(92)
+        self.sync_snapshot_button.clicked.connect(self.sync_price_snapshot_requested.emit)
+        snapshot_row.addWidget(self.sync_snapshot_button)
+        market_form.addRow("Price Snapshot:", snapshot_row)
+
         self.live_market_checkbox = QCheckBox(
             "Enable Live DFProfiler Market Lookups (cached, >=1.5s throttle, 429 cooldown safe)",
             market_group,
@@ -1580,6 +1593,41 @@ class DashboardWindow(QMainWindow):
         zone = str(self.trade_zone_combo.currentData() or "Outpost Zone")
         if not self._loading_settings:
             self.trade_zone_changed.emit(zone)
+
+    def set_snapshot_status(
+        self,
+        item_count: int,
+        last_updated: Optional[float],
+        trade_zone: str,
+        *,
+        syncing: bool = False,
+    ) -> None:
+        zone = str(trade_zone or "Outpost Zone").strip() or "Outpost Zone"
+        if syncing:
+            self.snapshot_status_label.setText(f"Syncing {zone} snapshot...")
+            self.sync_snapshot_button.setEnabled(False)
+            return
+        self.sync_snapshot_button.setEnabled(True)
+        count = max(0, int(item_count))
+        if count > 0 and last_updated is not None:
+            age_s = max(0.0, datetime.now().timestamp() - float(last_updated))
+            if age_s < 60:
+                age_text = "just now"
+            elif age_s < 3600:
+                age_text = f"{int(age_s // 60)}m ago"
+            elif age_s < 86400:
+                age_text = f"{int(age_s // 3600)}h ago"
+            else:
+                age_text = datetime.fromtimestamp(float(last_updated)).strftime("%Y-%m-%d %H:%M")
+            self.snapshot_status_label.setText(
+                f"{count:,} items cached ({zone}) · updated {age_text}"
+            )
+        elif count > 0:
+            self.snapshot_status_label.setText(f"{count:,} items cached ({zone})")
+        else:
+            self.snapshot_status_label.setText(
+                f"0 items cached ({zone}) · click Sync Now"
+            )
 
     def _on_live_market_toggled(self, checked: bool) -> None:
         if not self._loading_settings:
