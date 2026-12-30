@@ -72,10 +72,12 @@ from df_tracker.core.perf_monitor import (
     VERDICT_APP_SPIKE,
     VERDICT_NOT_APP,
 )
+from df_tracker.core.tracer import SpanRecord
 from df_tracker.data.market_client import TRADE_ZONES
 from df_tracker.ui.calibrator import VisualCalibratorWidget
 from df_tracker.ui.charts import (
     ChartPoint,
+    FlameChartWidget,
     PerfTimelineChart,
     PerformanceChartWidget,
     format_rate_compact,
@@ -586,6 +588,8 @@ class DashboardWindow(QMainWindow):
     loot_fail_requested = Signal()
     tutorial_requested = Signal()
     log_lag_spike_requested = Signal()
+    refresh_trace_requested = Signal()
+    export_trace_requested = Signal()
 
     preset_timer_requested = Signal(str)
     custom_timer_requested = Signal(str, float, str)
@@ -1814,6 +1818,7 @@ class DashboardWindow(QMainWindow):
         self.live_chart.set_theme(self._theme)
         self.history_chart.set_theme(self._theme)
         self.perf_timeline_chart.set_theme(self._theme)
+        self.perf_flame_chart.set_theme(self._theme)
         self.calibrator.set_theme(self._theme)
         self.theme_description_label.setText(self._theme.description)
 
@@ -2622,22 +2627,53 @@ class DashboardWindow(QMainWindow):
             self.perf_kpi_labels[key] = v_lbl
         layout.addLayout(kpi_row)
 
+        self.perf_subtabs = QTabWidget(page)
+
+        flame_page = QWidget(self.perf_subtabs)
+        flame_layout = QVBoxLayout(flame_page)
+        flame_layout.setContentsMargins(6, 6, 6, 6)
+        flame_layout.setSpacing(6)
+
+        flame_bar = QHBoxLayout()
+        flame_bar.setSpacing(8)
+        self.refresh_trace_button = QPushButton("Refresh Trace", flame_page)
+        self.refresh_trace_button.clicked.connect(self.refresh_trace_requested.emit)
+        flame_bar.addWidget(self.refresh_trace_button)
+
+        self.export_trace_button = QPushButton("Export Trace JSON", flame_page)
+        self.export_trace_button.clicked.connect(self.export_trace_requested.emit)
+        flame_bar.addWidget(self.export_trace_button)
+
+        self.perf_bottleneck_label = QLabel("No trace spans recorded yet.", flame_page)
+        self.perf_bottleneck_label.setProperty("role", "muted")
+        flame_bar.addWidget(self.perf_bottleneck_label, stretch=1)
+        flame_layout.addLayout(flame_bar)
+
+        self.perf_flame_chart = FlameChartWidget(flame_page, theme=self._theme)
+        flame_layout.addWidget(self.perf_flame_chart, stretch=1)
+        self.perf_subtabs.addTab(flame_page, "Flame Chart (Bottlenecks)")
+
+        timeline_page = QWidget(self.perf_subtabs)
+        timeline_layout = QVBoxLayout(timeline_page)
+        timeline_layout.setContentsMargins(6, 6, 6, 6)
+        timeline_layout.setSpacing(6)
+
         action_row = QHBoxLayout()
         action_row.setSpacing(8)
-        self.log_lag_spike_button = QPushButton("Log Lag Spike Now", page)
+        self.log_lag_spike_button = QPushButton("Log Lag Spike Now", timeline_page)
         self.log_lag_spike_button.clicked.connect(self.log_lag_spike_requested.emit)
         action_row.addWidget(self.log_lag_spike_button)
 
-        self.perf_verdict_label = QLabel("Live Verdict: Not DF Companion", page)
+        self.perf_verdict_label = QLabel("Live Verdict: Not DF Companion", timeline_page)
         self.perf_verdict_label.setStyleSheet("font-weight: 700; padding: 2px 8px;")
         action_row.addWidget(self.perf_verdict_label)
         action_row.addStretch(1)
-        layout.addLayout(action_row)
+        timeline_layout.addLayout(action_row)
 
-        self.perf_timeline_chart = PerfTimelineChart(page, theme=self._theme)
-        layout.addWidget(self.perf_timeline_chart, stretch=2)
+        self.perf_timeline_chart = PerfTimelineChart(timeline_page, theme=self._theme)
+        timeline_layout.addWidget(self.perf_timeline_chart, stretch=2)
 
-        self.perf_spike_table = QTableWidget(0, 7, page)
+        self.perf_spike_table = QTableWidget(0, 7, timeline_page)
         self.perf_spike_table.setHorizontalHeaderLabels(
             ["Session Time", "Trigger", "App CPU", "RAM", "OCR ms", "UI ms", "Verdict"]
         )
@@ -2648,10 +2684,16 @@ class DashboardWindow(QMainWindow):
         self.perf_spike_table.verticalHeader().setVisible(False)
         hdr = self.perf_spike_table.horizontalHeader()
         hdr.setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
-        layout.addWidget(self.perf_spike_table, stretch=2)
+        timeline_layout.addWidget(self.perf_spike_table, stretch=2)
+        self.perf_subtabs.addTab(timeline_page, "Timeline & Spike Verdict")
 
+        layout.addWidget(self.perf_subtabs, stretch=1)
         self._rendered_spike_count = 0
         return page
+
+    def update_flame_chart(self, spans: Sequence[SpanRecord], summary: str) -> None:
+        self.perf_flame_chart.set_spans(spans)
+        _set_if_changed(self.perf_bottleneck_label, summary)
 
     def update_performance(
         self,

@@ -23,6 +23,7 @@ from PySide6.QtWidgets import QSizePolicy, QWidget
 
 from df_tracker.core.models import SampleRecord
 from df_tracker.core.perf_monitor import PerfSample, SpikeEvent, VERDICT_APP_SPIKE
+from df_tracker.core.tracer import SpanRecord
 from df_tracker.ui.themes import (
     DEFAULT_THEME_ID,
     THEME_DF_NATIVE,
@@ -883,3 +884,185 @@ class PerfTimelineChart(QWidget):
             painter.setPen(Qt.PenStyle.NoPen)
             painter.drawEllipse(QPointF(sx, plot.top() + 8.0), 4.0, 4.0)
         painter.restore()
+
+
+class FlameChartWidget(QWidget):
+    def __init__(
+        self,
+        parent: Optional[QWidget] = None,
+        *,
+        theme: Union[str, ThemePalette] = DEFAULT_THEME_ID,
+    ) -> None:
+        super().__init__(parent)
+        self._theme = get_theme(theme)
+        self._spans: list[SpanRecord] = []
+        self._bars: list[tuple[QRectF, SpanRecord]] = []
+        self._hovered_span: Optional[SpanRecord] = None
+        self.setMinimumHeight(260)
+        self.setMouseTracking(True)
+        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
+
+    def set_theme(self, theme: Union[str, ThemePalette]) -> None:
+        self._theme = get_theme(theme)
+        self.update()
+
+    def set_spans(self, spans: Sequence[SpanRecord]) -> None:
+        self._spans = list(spans)
+        self._hovered_span = None
+        self.update()
+
+    def _category_color(self, category: str, status: str) -> QColor:
+        if status == "ERROR":
+            return QColor(self._theme.accent_danger)
+        cat = category.lower()
+        if cat == "ocr":
+            return QColor("#d96b27")
+        if cat == "capture":
+            return QColor("#3f8fd6")
+        if cat == "ui":
+            return QColor("#39a96b")
+        if cat == "db":
+            return QColor("#9a6fd1")
+        return QColor(self._theme.accent_cash)
+
+    def _compute_depths(self, spans: Sequence[SpanRecord]) -> dict[str, int]:
+        by_id = {s.span_id: s for s in spans}
+        memo: dict[str, int] = {}
+
+        def _depth(span: SpanRecord) -> int:
+            if span.span_id in memo:
+                return memo[span.span_id]
+            if span.parent_span_id and span.parent_span_id in by_id:
+                d = _depth(by_id[span.parent_span_id]) + 1
+            else:
+                d = 0
+            memo[span.span_id] = d
+            return d
+
+        for s in spans:
+            _depth(s)
+        return memo
+
+    def mouseMoveEvent(self, event: QMouseEvent) -> None:
+        pos = event.position()
+        hit: Optional[SpanRecord] = None
+        for rect, span in self._bars:
+            if rect.contains(pos):
+                hit = span
+                break
+        if hit != self._hovered_span:
+            self._hovered_span = hit
+            self.update()
+        super().mouseMoveEvent(event)
+
+    def leaveEvent(self, event: QEvent) -> None:
+        if self._hovered_span is not None:
+            self._hovered_span = None
+            self.update()
+        super().leaveEvent(event)
+
+    def paintEvent(self, _event: QPaintEvent) -> None:
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        w, h = float(self.width()), float(self.height())
+        painter.fillRect(QRectF(0.0, 0.0, w, h), QColor(self._theme.bg_secondary))
+
+        pad_l, pad_r, pad_t, pad_b = 14.0, 14.0, 30.0, 28.0
+        plot = QRectF(pad_l, pad_t, max(10.0, w - pad_l - pad_r), max(10.0, h - pad_t - pad_b))
+        painter.setPen(QPen(QColor(self._theme.border_subtle), 1.0))
+        painter.setBrush(Qt.BrushStyle.NoBrush)
+        painter.drawRect(plot)
+
+        legend_font = QFont("Segoe UI", 8, QFont.Weight.DemiBold)
+        painter.setFont(legend_font)
+        lx = plot.left()
+        for label, col in (
+            ("OCR", QColor("#d96b27")),
+            ("Capture", QColor("#3f8fd6")),
+            ("UI", QColor("#39a96b")),
+            ("DB", QColor("#9a6fd1")),
+            ("Error", QColor(self._theme.accent_danger)),
+        ):
+            painter.setBrush(col)
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.drawRect(QRectF(lx, 10.0, 10.0, 10.0))
+            painter.setPen(QColor(self._theme.text_secondary))
+            painter.drawText(int(lx + 14), 19, label)
+            lx += 66.0
+
+        self._bars = []
+        if not self._spans:
+            painter.setPen(QColor(self._theme.text_muted))
+            painter.drawText(
+                plot,
+                Qt.AlignmentFlag.AlignCenter,
+                "Waiting for trace spans (OCR / Capture / UI)...",
+            )
+            return
+
+        t_min = min(s.start_ns for s in self._spans)
+        t_max = max(s.end_ns for s in self._spans)
+        span_ns = max(1_000_000, t_max - t_min)
+        depths = self._compute_depths(self._spans)
+        row_h = 26.0
+        row_gap = 4.0
+
+        painter.save()
+        painter.setClipRect(plot)
+        label_font = QFont("Consolas", 8)
+        painter.setFont(label_font)
+        fm = QFontMetricsF(label_font)
+
+        for span in self._spans:
+            depth = depths.get(span.span_id, 0)
+            y = plot.top() + 8.0 + depth * (row_h + row_gap)
+            if y > plot.bottom():
+                continue
+            x0 = plot.left() + ((span.start_ns - t_min) / span_ns) * plot.width()
+            x1 = plot.left() + ((span.end_ns - t_min) / span_ns) * plot.width()
+            bar_w = max(4.0, x1 - x0)
+            rect = QRectF(x0, y, bar_w, row_h)
+            self._bars.append((rect, span))
+
+            color = self._category_color(span.category, span.status)
+            painter.setBrush(color)
+            border_color = (
+                QColor("#ffffff")
+                if span == self._hovered_span
+                else QColor(self._theme.bg_primary)
+            )
+            painter.setPen(QPen(border_color, 1.5 if span == self._hovered_span else 0.8))
+            painter.drawRoundedRect(rect, 3.0, 3.0)
+
+            if bar_w >= 44.0:
+                text = f"{span.name} ({span.duration_ms:.1f}ms)"
+                elided = fm.elidedText(text, Qt.TextElideMode.ElideRight, bar_w - 8.0)
+                painter.setPen(QColor("#0a0a0a"))
+                painter.drawText(
+                    rect.adjusted(4.0, 0.0, -4.0, 0.0),
+                    Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft,
+                    elided,
+                )
+        painter.restore()
+
+        painter.setFont(QFont("Segoe UI", 8))
+        painter.setPen(QColor(self._theme.text_muted))
+        total_ms = span_ns / 1_000_000.0
+        painter.drawText(int(plot.left()), int(h - 8), "0.0 ms")
+        painter.drawText(int(plot.right() - 72), int(h - 8), f"{total_ms:.1f} ms")
+
+        if self._hovered_span is not None:
+            hs = self._hovered_span
+            tip = f"{hs.name} · {hs.duration_ms:.2f} ms · cat={hs.category} · thread={hs.thread_name}"
+            tw = fm.horizontalAdvance(tip) + 20.0
+            tip_rect = QRectF(
+                max(plot.left() + 4.0, plot.right() - tw - 6.0),
+                plot.bottom() - 28.0,
+                tw,
+                22.0,
+            )
+            painter.setBrush(QColor(self._theme.bg_primary))
+            painter.setPen(QPen(QColor(self._theme.border_accent), 1.0))
+            painter.drawRoundedRect(tip_rect, 3.0, 3.0)
+            painter.setPen(QColor(self._theme.text_primary))
+            painter.drawText(tip_rect, Qt.AlignmentFlag.AlignCenter, tip)

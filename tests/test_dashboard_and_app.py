@@ -663,6 +663,14 @@ def test_app_snapshot_status_and_hotkey_actions_and_timer_lifecycle(
         import sys
         if sys.platform == "win32":
             assert ocr_spikes[0].memory_mb > 5.0
+
+        with app.tracer.start_span("ocr.read_loot", category="ocr"):
+            pass
+        app._refresh_flame_chart()
+        assert "ocr.read_loot" in app.dashboard.perf_bottleneck_label.text()
+        trace_file = app.export_performance_trace(tmp_path / "trace.json")
+        assert trace_file.exists()
+        assert "traceEvents" in trace_file.read_text(encoding="utf-8")
     finally:
         app.shutdown()
         qapp.processEvents()

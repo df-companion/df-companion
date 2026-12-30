@@ -894,3 +894,42 @@ def test_chart_monotonic_append_and_perf_timeline_no_red_fill(qapp: QApplication
     finally:
         perf_chart.deleteLater()
         qapp.processEvents()
+
+
+def test_flame_chart_widget_renders_spans_and_hover_tooltip(qapp: QApplication) -> None:
+    import time
+    from PySide6.QtCore import QEvent, QPointF, Qt
+    from PySide6.QtGui import QMouseEvent
+    from df_tracker.core.tracer import SpanTracer
+    from df_tracker.ui.charts import FlameChartWidget
+
+    tracer = SpanTracer()
+    with tracer.start_span("capture.poll", category="capture"):
+        with tracer.start_span("ocr.read_loot", category="ocr"):
+            time.sleep(0.005)
+        with tracer.start_span("ui.update", category="ui"):
+            time.sleep(0.002)
+
+    flame = FlameChartWidget()
+    try:
+        flame.resize(640, 260)
+        flame.set_spans(tracer.latest_trace_spans())
+        assert not flame.grab().isNull()
+        assert len(flame._bars) == 3
+        first_rect = flame._bars[0][0]
+        pt = first_rect.center()
+        flame.mouseMoveEvent(
+            QMouseEvent(
+                QEvent.Type.MouseMove,
+                pt,
+                pt,
+                Qt.MouseButton.NoButton,
+                Qt.MouseButton.NoButton,
+                Qt.KeyboardModifier.NoModifier,
+            )
+        )
+        assert flame._hovered_span is not None
+        assert not flame.grab().isNull()
+    finally:
+        flame.deleteLater()
+        qapp.processEvents()

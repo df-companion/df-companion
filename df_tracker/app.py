@@ -28,6 +28,7 @@ from df_tracker.capture.win32_window import (
     virtual_key_code,
 )
 from df_tracker.core.perf_monitor import PerfMonitor
+from df_tracker.core.tracer import SpanTracer
 from df_tracker.core.models import (
     CashReading,
     LootKind,
@@ -185,6 +186,7 @@ class DFTrackerApp(QObject):
         self._xp_missing_since: Optional[float] = None
         self._last_detected_hwnd: Optional[int] = None
         self.perf_monitor = PerfMonitor()
+        self.tracer = SpanTracer()
         if sys.platform == "win32":
             set_process_below_normal_priority()
 
@@ -265,7 +267,7 @@ class DFTrackerApp(QObject):
                 self._window_helper = None
 
         self._ocr_engine: Optional[RapidOcrEngine] = (
-            RapidOcrEngine(on_ocr_timing=self._record_ocr_timing)
+            RapidOcrEngine(on_ocr_timing=self._record_ocr_timing, tracer=self.tracer)
             if self._window_helper is not None
             else None
         )
@@ -452,6 +454,8 @@ class DFTrackerApp(QObject):
         d.loot_fail_requested.connect(self.mark_last_loot_fail)
         d.tutorial_requested.connect(self.open_onboarding_wizard)
         d.log_lag_spike_requested.connect(self.log_lag_spike)
+        d.refresh_trace_requested.connect(self._refresh_flame_chart)
+        d.export_trace_requested.connect(self.export_performance_trace)
 
         d.preset_timer_requested.connect(self.start_preset_timer)
         d.custom_timer_requested.connect(self.add_custom_timer)
@@ -736,6 +740,7 @@ class DFTrackerApp(QObject):
         now = float(self._clock())
         self.session_engine.start(now)
         self.perf_monitor.clear_history()
+        self.tracer.clear()
         self.valuation_engine.clear()
         rec = self.db.create_session(
             self.session_engine.to_session_record(ended_at=None, tag=self._run_tag)
@@ -781,6 +786,7 @@ class DFTrackerApp(QObject):
         now = float(self._clock())
         self.session_engine.start(now)
         self.perf_monitor.clear_history()
+        self.tracer.clear()
         self.valuation_engine.clear()
         self.dashboard.clear_live_chart()
         rec = self.db.create_session(
@@ -1367,6 +1373,20 @@ class DFTrackerApp(QObject):
             self._last_perf_update_at = now
         self._sync_auto_hide_overlay()
 
+    def _refresh_flame_chart(self) -> None:
+        self.dashboard.update_flame_chart(
+            self.tracer.recent_spans(80),
+            self.tracer.bottleneck_summary(120),
+        )
+
+    def export_performance_trace(self, path: Optional[Union[str, Path]] = None) -> Path:
+        out_path = (
+            Path(path)
+            if path is not None
+            else Path(self._db_path).parent / f"df_companion_trace_{int(self._clock())}.json"
+        )
+        return self.tracer.export_chrome_trace_json(out_path)
+
     def _refresh_performance_view(
         self,
         *,
@@ -1387,6 +1407,7 @@ class DFTrackerApp(QObject):
             self.perf_monitor.spikes(),
             memory_mb=mem_mb,
         )
+        self._refresh_flame_chart()
 
     def log_lag_spike(self) -> None:
         ts = float(self._clock())
