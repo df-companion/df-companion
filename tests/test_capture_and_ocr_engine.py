@@ -1373,3 +1373,44 @@ def test_win32_window_virtual_keys_and_helper_edge_cases() -> None:
         from df_tracker.capture.win32_window import get_process_memory_mb
 
         assert get_process_memory_mb() > 5.0
+
+
+def test_rapid_ocr_xp_and_cash_backoff_on_consecutive_misses_and_normalized_dedup() -> None:
+    calls = {"n": 0}
+
+    def empty_factory() -> Any:
+        def _run(_arr: np.ndarray) -> Any:
+            calls["n"] += 1
+            return ([], [0.01])
+
+        return _run
+
+    engine = RapidOcrEngine(engine_factory=empty_factory)
+    img = Image.new("RGB", (120, 28), (15, 15, 15))
+    engine.read_xp(img)
+    assert calls["n"] == 5
+    calls["n"] = 0
+    engine.read_xp(img)
+    assert calls["n"] == 5
+    calls["n"] = 0
+    engine.read_xp(img)
+    assert calls["n"] == 1
+
+    calls["n"] = 0
+    engine.read_cash(img)
+    assert calls["n"] == 3
+    calls["n"] = 0
+    engine.read_cash(img)
+    assert calls["n"] == 3
+    calls["n"] = 0
+    engine.read_cash(img)
+    assert calls["n"] == 1
+
+    backend = FakeWin32Backend([_titled_window(1, "Dead Frontier", "DeadFrontier.exe")])
+    worker = CaptureWorker(window_helper=Win32WindowHelper(backend=backend), ocr_engine=_StubOcrEngine())
+    crop = Image.new("RGB", (60, 30), (10, 10, 10))
+    r1 = LootReading(kind=LootKind.ITEM, item_name=".50 Handgun Bullets", quantity=372, raw_text=".50")
+    r2 = LootReading(kind=LootKind.ITEM, item_name="50 Handgun Bullets", quantity=372, raw_text="50")
+    out1, _ = worker._finalize_loot_result(crop, r1, "ITEM FOUND", 10.0, manual_trigger=False)
+    out2, _ = worker._finalize_loot_result(crop, r2, "ITEM FOUND", 10.2, manual_trigger=False)
+    assert out1 is not None and out2 is None

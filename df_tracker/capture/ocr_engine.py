@@ -166,6 +166,10 @@ class RapidOcrEngine:
         self._lock = threading.Lock()
         self._infer_lock = threading.Lock()
         self._last_xp_step_idx: int = 0
+        self._xp_miss_streak: int = 0
+        self._next_full_xp_retry_at: float = 0.0
+        self._cash_miss_streak: int = 0
+        self._next_full_cash_retry_at: float = 0.0
 
     @property
     def is_initialized(self) -> bool:
@@ -285,9 +289,13 @@ class RapidOcrEngine:
         first_res: Optional[OcrResult] = None
         best_non_empty: Optional[OcrResult] = None
 
-        order = [self._last_xp_step_idx] + [
-            i for i in range(len(prep_steps)) if i != self._last_xp_step_idx
-        ]
+        now_mono = time.monotonic()
+        if self._xp_miss_streak >= 2 and now_mono < self._next_full_xp_retry_at:
+            order = [self._last_xp_step_idx]
+        else:
+            order = [self._last_xp_step_idx] + [
+                i for i in range(len(prep_steps)) if i != self._last_xp_step_idx
+            ]
         for step_idx in order:
             res = self._run_ocr_on_prepared(prep_steps[step_idx](), joiner=" ")
             if first_res is None:
@@ -297,8 +305,13 @@ class RapidOcrEngine:
             parsed = parse_inner_city_xp(res.text)
             if parsed is not None:
                 self._last_xp_step_idx = step_idx
+                self._xp_miss_streak = 0
+                self._next_full_xp_retry_at = 0.0
                 return parsed, res
 
+        self._xp_miss_streak += 1
+        if len(order) > 1:
+            self._next_full_xp_retry_at = now_mono + 8.0
         return None, best_non_empty or first_res or OcrResult(
             text="", confidence=0.0, lines=()
         )
@@ -312,8 +325,21 @@ class RapidOcrEngine:
         self, image: Union[Image.Image, np.ndarray]
     ) -> tuple[Optional[CashReading], OcrResult]:
         pil_img = _coerce_pil_image(image)
+        if not self._enable_preprocessing:
+            raw_res = self.read_text(pil_img, preprocess=False, joiner=" ")
+            return parse_cash(raw_res.text), raw_res
+        now_mono = time.monotonic()
+        if self._cash_miss_streak >= 2 and now_mono < self._next_full_cash_retry_at:
+            primary = self.read_text(pil_img, joiner=" ")
+            parsed = parse_cash(primary.text)
+            if parsed is not None:
+                self._cash_miss_streak = 0
+                self._next_full_cash_retry_at = 0.0
+            return parsed, primary
         parsed, res = self._read_and_parse(pil_img, parse_cash, joiner=" ")
-        if parsed is not None or not self._enable_preprocessing:
+        if parsed is not None:
+            self._cash_miss_streak = 0
+            self._next_full_cash_retry_at = 0.0
             return parsed, res
         # Inner City Cash readout is yellow text over 3D terrain; fall back to yellow-text isolation.
         yellow_res = self._run_ocr_on_prepared(
@@ -322,7 +348,11 @@ class RapidOcrEngine:
         )
         parsed_yellow = parse_cash(yellow_res.text)
         if parsed_yellow is not None:
+            self._cash_miss_streak = 0
+            self._next_full_cash_retry_at = 0.0
             return parsed_yellow, yellow_res
+        self._cash_miss_streak += 1
+        self._next_full_cash_retry_at = now_mono + 8.0
         return None, res
 
     def read_loot(
@@ -608,9 +638,12 @@ class CaptureWorker:
     ) -> tuple[Optional[LootReading], str]:
         loot_crop_path = ""
         if loot_reading is not None:
+            norm_item = "".join(
+                ch for ch in (loot_reading.item_name or "").lower() if ch.isalnum()
+            )
             dedup_key = (
                 loot_reading.kind,
-                (loot_reading.item_name or "").upper(),
+                norm_item,
                 loot_reading.quantity,
                 loot_reading.cash_amount,
             )

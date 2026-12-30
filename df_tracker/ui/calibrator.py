@@ -61,8 +61,8 @@ SNIP_STEP_INSTRUCTIONS: dict[str, dict[str, str]] = {
         "sample": "CASH: $2,344",
     },
     "loot": {
-        "title": "Loot Popup",
-        "instruction": "Drag around the center area where 'ITEM FOUND' popups appear.",
+        "title": "Loot Popup Text",
+        "instruction": "Clip ONLY the top text ('ITEM FOUND' + item name & qty) — skip the YES/NO buttons below to keep OCR under 150ms.",
         "sample": "ITEM FOUND — 12.7MM RIFLE BULLETS (397)",
     },
 }
