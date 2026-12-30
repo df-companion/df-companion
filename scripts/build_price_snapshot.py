@@ -32,10 +32,16 @@ def load_existing_snapshot(path: Path) -> dict:
     return data
 
 
+ALWAYS_POLL_CATEGORIES: tuple[str, ...] = ("implants",)
+
+
 def _build_catalog_lookup(catalog_items: list[dict]) -> tuple[dict[str, str], list[str]]:
     name_map: dict[str, str] = {}
-    categories: set[str] = set()
+    categories: set[str] = set(ALWAYS_POLL_CATEGORIES)
     for entry in catalog_items:
+        cat = str(entry.get("category") or "").strip()
+        if cat:
+            categories.add(cat)
         if entry.get("non_transferable", False):
             continue
         name = str(entry.get("name") or "").strip()
@@ -46,9 +52,6 @@ def _build_catalog_lookup(catalog_items: list[dict]) -> tuple[dict[str, str], li
             alt_norm = normalize_item_key(_dfprofiler_search_term(name))
             if alt_norm:
                 name_map[alt_norm] = name
-        cat = str(entry.get("category") or "").strip()
-        if cat:
-            categories.add(cat)
     return name_map, sorted(categories)
 
 

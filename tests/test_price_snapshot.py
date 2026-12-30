@@ -119,3 +119,19 @@ def test_background_snapshot_sync_trigger_now_forces_immediate_refresh(tmp_path)
         assert seen_etags[-1] is None
     finally:
         sync.stop(timeout=2.0)
+
+
+def test_build_catalog_lookup_includes_implants_category():
+    from scripts.build_price_snapshot import _build_catalog_lookup
+
+    catalog = [
+        {"name": "Monkey Implant", "category": "implants", "non_transferable": True},
+        {"name": "Stanplant", "category": "implants", "non_transferable": True},
+        {"name": "AA-12", "category": "weapon_shotgun", "non_transferable": False},
+    ]
+    name_map, categories = _build_catalog_lookup(catalog)
+    assert "implants" in categories
+    assert "weapon_shotgun" in categories
+    assert "monkeyimplant" not in name_map
+    assert "stanplant" not in name_map
+    assert "aa12" in name_map
