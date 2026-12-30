@@ -409,7 +409,21 @@ class RapidOcrEngine:
     def read_outpost_sidebar(
         self, image: Union[Image.Image, np.ndarray]
     ) -> tuple[Optional[OutpostSidebarReading], OcrResult]:
-        return self._read_and_parse(image, parse_outpost_sidebar, joiner="\n")
+        pil_img = _coerce_pil_image(image)
+        if self._enable_preprocessing and pil_img.width >= 240 and pil_img.height >= 200:
+            fast_res = self._run_ocr_on_prepared(
+                preprocess_hud_crop(pil_img, scale=1, auto_threshold=False, pad=8),
+                joiner="\n",
+            )
+            if fast_res.text:
+                fast_parsed = parse_outpost_sidebar(fast_res.text)
+                if fast_parsed is not None and (
+                    fast_parsed.outpost_under_attack
+                    or (fast_parsed.level is not None and fast_parsed.current_xp is not None)
+                ):
+                    return fast_parsed, fast_res
+            return None, fast_res
+        return self._read_and_parse(pil_img, parse_outpost_sidebar, joiner="\n")
 
 
 # A key tap lasts roughly 80-150ms, far shorter than the OCR poll interval.
@@ -535,6 +549,7 @@ class CaptureWorker:
         self._last_loot_emitted_at: float = 0.0
         self._next_passive_loot_at: float = 0.0
         self._modal_open: bool = False
+        self._modal_opened_at: float = 0.0
         self._modal_confirm_at: float = 0.0
         self._decision_sent: bool = False
         self._prev_e_down: bool = False
@@ -683,6 +698,7 @@ class CaptureWorker:
         *,
         manual_trigger: bool,
         require_anchor: bool = True,
+        emit_scanning: bool = True,
     ) -> None:
         try:
             self._loot_queue.put_nowait((now, loot_crop, manual_trigger, require_anchor))
@@ -696,7 +712,8 @@ class CaptureWorker:
                 self._loot_queue.put_nowait((now, loot_crop, manual_trigger, require_anchor))
             except queue.Full:
                 return
-        self._emit_loot_status("scanning", "Scanning loot...")
+        if emit_scanning:
+            self._emit_loot_status("scanning", "Scanning loot...")
 
     def _watch_loot_loop(self) -> None:
         while not self._stop_event.is_set():
@@ -737,6 +754,7 @@ class CaptureWorker:
                     if not self._modal_open:
                         # False -> True edge: queue immediately plus one 150ms fade-in confirm frame.
                         self._modal_open = True
+                        self._modal_opened_at = now
                         self._modal_confirm_at = now + 0.15
                         self._decision_sent = False
                         self._prev_e_down = False
@@ -747,12 +765,18 @@ class CaptureWorker:
                         )
                     elif self._modal_confirm_at > 0.0 and now >= self._modal_confirm_at:
                         self._modal_confirm_at = 0.0
-                        self._enqueue_loot_crop(
-                            now, loot_crop, manual_trigger=False, require_anchor=True
-                        )
+                        if self._last_loot_emitted_at < self._modal_opened_at:
+                            self._enqueue_loot_crop(
+                                now,
+                                loot_crop,
+                                manual_trigger=False,
+                                require_anchor=True,
+                                emit_scanning=False,
+                            )
                     self._check_loot_decision(rect, loot_region, now)
                 else:
                     self._modal_open = False
+                    self._modal_opened_at = 0.0
                     self._modal_confirm_at = 0.0
                     self._decision_sent = False
             except Exception as exc:
@@ -818,6 +842,15 @@ class CaptureWorker:
                     ts,
                     manual_trigger=manual_trigger,
                 )
+                if loot_reading is None and not manual_trigger:
+                    lowered = (loot_res.text or "").lower()
+                    is_nothing_found = (
+                        "nothing found" in lowered
+                        or "found nothing" in lowered
+                        or "no item" in lowered
+                    )
+                    if not is_nothing_found:
+                        self._emit_loot_status("idle", "")
                 if (loot_reading is not None or manual_trigger) and self._on_event is not None:
                     self._on_event(
                         CaptureEvent(

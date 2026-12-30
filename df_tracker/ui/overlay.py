@@ -222,6 +222,8 @@ class MiniHudOverlay(QWidget):
         self._cached_text_labels: list[QLabel] = []
         self._hotkeys: dict[str, str] = {}
         self._paused: bool = False
+        self._last_verdict_text: str = "Waiting for loot..."
+        self._last_verdict_style: str = ""
 
         self._flash_timer = QTimer(self)
         self._flash_timer.setInterval(550)
@@ -569,7 +571,9 @@ class MiniHudOverlay(QWidget):
 
         if entry is None:
             self._set_label_text(self._last_loot_label, "Ready")
-            self._set_label_text(self._loot_verdict_label, "Waiting for loot...")
+            self._last_verdict_text = "Waiting for loot..."
+            self._last_verdict_style = ""
+            self._set_label_text(self._loot_verdict_label, self._last_verdict_text)
             self._loot_verdict_label.setStyleSheet("")
             return
 
@@ -600,11 +604,20 @@ class MiniHudOverlay(QWidget):
             "discarded": self._theme.text_muted,
         }.get(state, self._theme.text_secondary)
         _, g2 = self._set_label_text(self._loot_verdict_label, label)
-        self._loot_verdict_label.setStyleSheet(f"color: {color}; font-weight: 800;")
+        verdict_style = f"color: {color}; font-weight: 800;"
+        self._loot_verdict_label.setStyleSheet(verdict_style)
+        self._last_verdict_text = label
+        self._last_verdict_style = verdict_style
         if g1 or g2:
             self._grow_to_fit_text()
 
     def set_loot_feedback(self, state: str, message: str) -> None:
+        if state == "idle":
+            _, grew = self._set_label_text(self._loot_verdict_label, self._last_verdict_text)
+            self._loot_verdict_label.setStyleSheet(self._last_verdict_style)
+            if grew:
+                self._grow_to_fit_text()
+            return
         text = str(message or "").strip() or "Ready"
         if len(text) > 36:
             text = text[:33].rstrip() + "..."

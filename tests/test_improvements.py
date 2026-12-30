@@ -1202,3 +1202,108 @@ def test_perf_monitor_tracks_latencies_and_spikes() -> None:
     text = pm.format_compact()
     assert "Spikes: 2" in text
     assert "OCR: 950ms" in text
+
+
+def test_parse_loot_popup_rejects_spaceless_will_you_take_them() -> None:
+    from df_tracker.core.ocr_parser import parse_loot_popup
+
+    assert parse_loot_popup("ITEM FOUND\nWILL YOUTAKETHEM?\nYES [E]\nNO [T]") is None
+
+
+def test_overlay_idle_feedback_restores_previous_verdict() -> None:
+    from df_tracker.core.models import ValuatedLootItem, ValuationAction
+    from df_tracker.ui.overlay import MiniHudOverlay
+
+    _ensure_qapp()
+    overlay = MiniHudOverlay()
+    try:
+        entry = ValuatedLootItem(
+            timestamp=100.0,
+            item_name="AA-12",
+            quantity=1,
+            scrap_value=20_000,
+            market_value=50_000,
+            best_value=50_000,
+            best_action=ValuationAction.SELL,
+        )
+        overlay.set_current_loot(entry, min_take_value=10_000)
+        original_verdict = overlay._loot_verdict_label.text()
+        assert "TAKE" in original_verdict
+
+        overlay.set_loot_feedback("scanning", "Scanning loot...")
+        assert overlay._loot_verdict_label.text() == "Scanning loot..."
+
+        overlay.set_loot_feedback("idle", "")
+        assert overlay._loot_verdict_label.text() == original_verdict
+    finally:
+        overlay.close()
+
+
+def test_read_outpost_sidebar_uses_native_scale_on_large_crop() -> None:
+    from PIL import Image
+    from df_tracker.capture.ocr_engine import OcrResult, RapidOcrEngine
+
+    engine = RapidOcrEngine(
+        engine_factory=lambda: (lambda _img: ([], None)),
+        enable_preprocessing=True,
+    )
+    captured_sizes: list[tuple[int, int]] = []
+
+    def _fake_run(prepared, joiner="\n"):
+        captured_sizes.append(prepared.size)
+        return OcrResult(text="Level 179\nXP 100/200", confidence=0.95, lines=())
+
+    engine._run_ocr_on_prepared = _fake_run
+    img = Image.new("RGB", (410, 415), (20, 20, 20))
+    engine.read_outpost_sidebar(img)
+    assert captured_sizes == [(426, 431)]
+
+
+def test_loot_queue_emits_idle_on_unparsed_auto_crop_and_verdict_when_paused(
+    tmp_path: Path,
+) -> None:
+    from PIL import Image
+    from df_tracker.app import DFTrackerApp
+    from df_tracker.capture.ocr_engine import CaptureEvent, CaptureWorker, OcrResult
+    from df_tracker.core.models import LootKind, LootReading
+
+    statuses: list[tuple[str, str]] = []
+
+    class _EmptyOcr:
+        def read_loot(self, _img):
+            return None, OcrResult(text="noise text", confidence=0.1, lines=())
+
+    ctrl = CaptureWorker(
+        ocr_engine=_EmptyOcr(),
+        on_loot_status=lambda s, m: statuses.append((s, m)),
+    )
+    img = Image.new("RGB", (300, 260), (10, 10, 10))
+    ctrl._enqueue_loot_crop(10.0, img, manual_trigger=False, require_anchor=True)
+    ctrl._loot_queue.put_nowait(None)
+    ctrl._process_loot_queue()
+    assert statuses == [("scanning", "Scanning loot..."), ("idle", "")]
+
+    _ensure_qapp()
+    app = DFTrackerApp(db_path=tmp_path / "paused.db", enable_network=False)
+    try:
+        app.start_new_session()
+        app.session_engine.pause(timestamp=100.0)
+        assert app.session_engine.is_paused is True
+        before_entries = len(app.valuation_engine.entries_view)
+        app.handle_capture_event(
+            CaptureEvent(
+                timestamp=101.0,
+                loot=LootReading(
+                    kind=LootKind.ITEM,
+                    item_name="AA-12",
+                    quantity=1,
+                    cash_amount=0,
+                    raw_text="ITEM FOUND\nAA-12",
+                ),
+                source="loot_async",
+            )
+        )
+        assert len(app.valuation_engine.entries_view) == before_entries
+        assert "Scanning" not in app.overlay._loot_verdict_label.text()
+    finally:
+        app.shutdown()

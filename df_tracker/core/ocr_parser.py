@@ -496,7 +496,7 @@ _LOOT_NEGATIVE_CASH_RE = re.compile(r"(?:-\s*\$|\$\s*-)")
 
 _LOOT_ITEM_FOUND_LINE_RE = re.compile(r"^(?:item|cash)\s*found\s*[:\-]?$", re.IGNORECASE)
 _LOOT_MODAL_FOOTER_RE = re.compile(
-    r"^(?:w[il1]{2}l\s+you\s+take\b|yes\s*[\[\(]?[eE1]|no\s*[\[\(]?[tT1]|\[\)\s*on\b|\[\d\]\s*on\b|\d+(?:\s+\d+)?\s*inventory\s+slots?\b)",
+    r"^(?:w[il1]{2}l\s*you\s*take|yes\s*[\[\(]?[eE1]|no\s*[\[\(]?[tT1]|\[\)\s*on\b|\[\d\]\s*on\b|\d+(?:\s+\d+)?\s*inventory\s+slots?\b)",
     re.IGNORECASE,
 )
 

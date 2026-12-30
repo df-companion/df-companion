@@ -1030,22 +1030,28 @@ class DFTrackerApp(QObject):
         if event.loot_decision == "taken":
             return
 
-        if event.loot is not None and not self.session_engine.is_paused:
-            entry = self.valuation_engine.add_loot_reading(
-                event.loot,
-                timestamp=ts,
-                crop_path=event.loot_crop_path,
-            )
-            self.session_engine.record_loot(
-                scrap_value=entry.scrap_value,
-                market_value=entry.market_value,
-                timestamp=ts,
-            )
-            self.overlay.set_current_loot(
-                entry,
-                min_take_value=int(self._settings.get("min_loot_take_value", 10_000)),
-            )
-            self._refresh_loot_views()
+        if event.loot is not None:
+            min_take = int(self._settings.get("min_loot_take_value", 10_000))
+            if not self.session_engine.is_paused:
+                entry = self.valuation_engine.add_loot_reading(
+                    event.loot,
+                    timestamp=ts,
+                    crop_path=event.loot_crop_path,
+                )
+                self.session_engine.record_loot(
+                    scrap_value=entry.scrap_value,
+                    market_value=entry.market_value,
+                    timestamp=ts,
+                )
+                self.overlay.set_current_loot(entry, min_take_value=min_take)
+                self._refresh_loot_views()
+            else:
+                preview_entry = self.valuation_engine.valuate_reading(
+                    event.loot,
+                    timestamp=ts,
+                    crop_path=event.loot_crop_path,
+                )
+                self.overlay.set_current_loot(preview_entry, min_take_value=min_take)
 
         if event.raw_texts:
             parts = [f"{k}: {v.splitlines()[0]}" for k, v in event.raw_texts.items() if v]
