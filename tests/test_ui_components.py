@@ -719,3 +719,83 @@ def test_calibrator_ocr_backend_integration_and_minimum_resize_guard(
         calibrator.close()
         calibrator.deleteLater()
         qapp.processEvents()
+
+
+def test_screen_snip_overlay_drag_skip_cancel_and_paint(qapp: QApplication) -> None:
+    from PIL import Image
+    from PySide6.QtCore import QEvent, QPointF, Qt
+    from PySide6.QtGui import QKeyEvent, QMouseEvent
+    from df_tracker.ui.calibrator import ScreenSnipOverlay
+
+    captured_list: list[dict] = []
+    cancelled: list[bool] = []
+    img = Image.new("RGB", (640, 360), (20, 15, 12))
+
+    snip = ScreenSnipOverlay(img, steps=["xp", "cash"])
+    snip.resize(640, 360)
+    snip.snip_completed.connect(captured_list.append)
+    snip.snip_cancelled.connect(lambda: cancelled.append(True))
+
+    try:
+        assert not snip.grab().isNull()
+
+        snip.keyPressEvent(QKeyEvent(QEvent.Type.KeyPress, Qt.Key.Key_S, Qt.KeyboardModifier.NoModifier))
+        assert snip.current_step_key == "cash"
+
+        p1 = QPointF(100.0, 100.0)
+        p2 = QPointF(260.0, 160.0)
+        snip.mousePressEvent(
+            QMouseEvent(
+                QEvent.Type.MouseButtonPress,
+                p1,
+                p1,
+                Qt.MouseButton.LeftButton,
+                Qt.MouseButton.LeftButton,
+                Qt.KeyboardModifier.NoModifier,
+            )
+        )
+        snip.mouseMoveEvent(
+            QMouseEvent(
+                QEvent.Type.MouseMove,
+                p2,
+                p2,
+                Qt.MouseButton.NoButton,
+                Qt.MouseButton.LeftButton,
+                Qt.KeyboardModifier.NoModifier,
+            )
+        )
+        assert not snip.grab().isNull()
+        snip.mouseReleaseEvent(
+            QMouseEvent(
+                QEvent.Type.MouseButtonRelease,
+                p2,
+                p2,
+                Qt.MouseButton.LeftButton,
+                Qt.MouseButton.NoButton,
+                Qt.KeyboardModifier.NoModifier,
+            )
+        )
+        assert len(captured_list) == 1
+        assert "cash" in captured_list[0]
+
+        snip2 = ScreenSnipOverlay(img, steps=["xp"])
+        snip2.snip_cancelled.connect(lambda: cancelled.append(True))
+        snip2.keyPressEvent(
+            QKeyEvent(QEvent.Type.KeyPress, Qt.Key.Key_Escape, Qt.KeyboardModifier.NoModifier)
+        )
+        snip2.mousePressEvent(
+            QMouseEvent(
+                QEvent.Type.MouseButtonPress,
+                p1,
+                p1,
+                Qt.MouseButton.RightButton,
+                Qt.MouseButton.RightButton,
+                Qt.KeyboardModifier.NoModifier,
+            )
+        )
+        assert len(cancelled) == 2
+        snip2.deleteLater()
+    finally:
+        snip.close()
+        snip.deleteLater()
+        qapp.processEvents()

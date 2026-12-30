@@ -261,3 +261,51 @@ def test_valuation_engine_recalculates_after_item_correction_and_alias_save(tmp_
         assert persisted_events[2].best_action == "SCRAP"
 
 
+def test_item_catalog_aliases_bullets_ammo_swap_and_edge_cases(tmp_path):
+    import pytest
+    from df_tracker.core.models import CatalogItem
+    from df_tracker.data.database import Database
+    from df_tracker.data.item_catalog import ItemCatalog
+
+    items = [
+        CatalogItem(name="5.56mm Rifle Ammo", normalized_name="556mmrifleammo", category="ammo_rifle", scrap_value=2),
+        CatalogItem(name="5.56mm Rifle Ammo Dup", normalized_name="556mmrifleammo", category="ammo_rifle", scrap_value=9),
+        CatalogItem(name="9mm Handgun Bullets", normalized_name="9mmhandgunbullets", category="ammo_handgun", scrap_value=1),
+        CatalogItem(name="Axe", normalized_name="axe", category="weapon_melee", scrap_value=10),
+        CatalogItem(name="Al01", normalized_name="al01", category="misc", scrap_value=1),
+        CatalogItem(name="A1O1", normalized_name="a1o1", category="misc", scrap_value=2),
+    ]
+    with Database(tmp_path / "cat_edge.db") as db:
+        catalog = ItemCatalog(items=items, db=db)
+        assert len(catalog) == 5
+        assert catalog.get_item("") is None
+
+        bullets_match = catalog.match("5.56mm Rifle Bullets")
+        assert bullets_match is not None
+        assert bullets_match.item.name == "5.56mm Rifle Ammo"
+
+        ammo_match = catalog.match("9mm Handgun Ammo")
+        assert ammo_match is not None
+        assert ammo_match.item.name == "9mm Handgun Bullets"
+
+        homoglyph_match = catalog.match("A101")
+        assert homoglyph_match is not None
+        assert homoglyph_match.match_type == "fuzzy"
+
+        assert catalog.match("ax") is None
+        assert catalog.match("azzz") is None
+
+        with pytest.raises(ValueError):
+            catalog.learn_alias("   ", "Axe")
+        with pytest.raises(ValueError):
+            catalog.learn_alias("bad", "   ")
+
+        catalog.learn_alias("Ghost Item", "Custom Unknown Item")
+        assert catalog.list_aliases()["ghost item"] == "Custom Unknown Item"
+        unknown_alias_match = catalog.match("Ghost Item")
+        assert unknown_alias_match is not None
+        assert unknown_alias_match.item.category == "unknown"
+        assert catalog.remove_alias("Ghost Item") is True
+        assert catalog.remove_alias("Ghost Item") is False
+
+

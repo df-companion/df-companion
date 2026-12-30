@@ -589,4 +589,67 @@ def test_app_calibrate_borderless_helper_and_tray_actions_wire_cleanly(
         qapp.processEvents()
 
 
+def test_app_snapshot_status_and_hotkey_actions_and_timer_lifecycle(
+    qapp: QApplication, tmp_path: Path
+) -> None:
+    from df_tracker.app import DFTrackerApp
+    from df_tracker.core.models import PriceCacheRecord
+
+    app = DFTrackerApp(
+        db_path=tmp_path / "lifecycle.db",
+        enable_network=False,
+        auto_start_worker=False,
+    )
+    try:
+        app._refresh_snapshot_status()
+        assert "0 items" in app.dashboard.snapshot_status_label.text()
+
+        app.db.upsert_price_cache(
+            PriceCacheRecord(
+                item_name="AA-12",
+                trade_zone="Outpost Zone",
+                market_price=72000,
+                min_price=72000,
+                avg_price=75000,
+                sample_count=4,
+                updated_at=1_700_000_000.0,
+            )
+        )
+        app._refresh_snapshot_status()
+        assert "1 items" in app.dashboard.snapshot_status_label.text()
+
+        app.handle_hotkey_action("toggle_pause")
+        assert app.session_engine.is_paused is True
+        app.handle_hotkey_action("toggle_pause")
+        assert app.session_engine.is_paused is False
+
+        initial_locked = app.overlay.is_locked
+        app.handle_hotkey_action("toggle_lock")
+        assert app.overlay.is_locked is (not initial_locked)
+        app.handle_hotkey_action("toggle_lock")
+        assert app.overlay.is_locked is initial_locked
+
+        app.handle_hotkey_action("minimize_overlay")
+        app.handle_hotkey_action("minimize_overlay")
+
+        app.valuation_engine.add_raw_loot("ITEM FOUND\nBandages\nYES [E]")
+        assert len(app.valuation_engine.entries_view) == 1
+        app.handle_hotkey_action("loot_pass")
+        assert app.valuation_engine.entries_view[0].corrected is True
+        app.handle_hotkey_action("loot_fail")
+        assert len(app.valuation_engine.entries_view) == 0
+
+        app.start_new_session()
+        app.set_trade_zone("Camp Valcrest")
+        assert "0 items" in app.dashboard.snapshot_status_label.text()
+        app.audio_player.set_muted(True)
+        assert app.audio_player.is_muted is True
+        app.set_theme("modern_obsidian")
+        app.set_overlay_opacity(0.75)
+        assert app.overlay.overlay_opacity == pytest.approx(0.75)
+    finally:
+        app.shutdown()
+        qapp.processEvents()
+
+
 

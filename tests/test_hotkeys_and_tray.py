@@ -161,3 +161,70 @@ def test_tray_controller_creates_icon_emits_quick_actions_and_updates_dynamic_la
         tray.deleteLater()
         qapp.processEvents()
 
+
+def test_parse_hotkey_string_rejects_invalid_combos() -> None:
+    from df_tracker.ui.hotkeys import parse_hotkey_string
+
+    for bad in ("+++", "Alt+A+B", "Alt+UNKNOWNKEY"):
+        with pytest.raises(ValueError):
+            parse_hotkey_string(bad)
+
+
+def test_hotkey_manager_handles_empty_invalid_and_backend_exceptions(
+    qapp: QApplication,
+) -> None:
+    import ctypes
+    from df_tracker.ui.hotkeys import (
+        GlobalHotkeyManager,
+        NoOpHotkeyBackend,
+        WM_HOTKEY,
+        _MSG,
+        _Win32HotkeyEventFilter,
+    )
+
+    class ExplodingBackend:
+        def register_hotkey(self, hotkey_id: int, modifiers: int, vk: int) -> bool:
+            raise RuntimeError("win32 fail")
+
+        def unregister_hotkey(self, hotkey_id: int) -> bool:
+            raise RuntimeError("unregister fail")
+
+    noop = NoOpHotkeyBackend()
+    assert noop.register_hotkey(1, 0, 65) is False
+    assert noop.unregister_hotkey(1) is True
+
+    mgr = GlobalHotkeyManager(backend=ExplodingBackend(), install_native_filter=False)
+    res = mgr.register_bindings({"a": "", "b": "Alt+Shift", "c": "Alt+Shift+Z"})
+    assert res == {"a": False, "b": False, "c": False}
+    assert set(mgr.failed_actions) == {"a", "b", "c"}
+    mgr._id_to_action[123] = "c"
+    mgr.close()
+
+    seen: list[int] = []
+    filt = _Win32HotkeyEventFilter(lambda hid: (seen.append(hid) or True))
+    assert filt.nativeEventFilter(b"other", 0) == (False, 0)
+    assert filt.nativeEventFilter(b"windows_generic_MSG", 0) == (False, 0)
+    msg = _MSG(message=WM_HOTKEY, wParam=42)
+    assert filt.nativeEventFilter(b"windows_generic_MSG", ctypes.addressof(msg)) == (True, 0)
+    assert seen == [42]
+
+
+def test_audio_alert_player_handles_unknown_level_exception_and_async() -> None:
+    import threading
+    from df_tracker.ui.hotkeys import AlertAudioPlayer
+
+    called = threading.Event()
+
+    def failing_beep(_freq: int, _dur: int) -> None:
+        called.set()
+        raise RuntimeError("no audio")
+
+    sync_player = AlertAudioPlayer(beep_fn=failing_beep, async_playback=False)
+    assert sync_player.play_alert("unknown_level") is True
+    assert called.is_set()
+
+    called.clear()
+    async_player = AlertAudioPlayer(beep_fn=failing_beep, async_playback=True)
+    assert async_player.play_alert("test") is True
+    assert called.wait(timeout=2.0)
+

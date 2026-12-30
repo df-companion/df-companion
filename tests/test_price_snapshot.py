@@ -163,3 +163,199 @@ def test_prioritize_categories_favors_volatile_over_weapons_and_armour():
     ts2 = {"weapon_rifle": now - 25_200.0, "food": now - 900.0}
     ordered2 = _prioritize_categories(["food", "weapon_rifle"], ts2, now=now)
     assert ordered2 == ["weapon_rifle", "food"]
+
+
+def test_load_existing_snapshot_handles_missing_plain_gzip_and_invalid(tmp_path):
+    from scripts.build_price_snapshot import load_existing_snapshot
+
+    missing = tmp_path / "missing.json.gz"
+    assert load_existing_snapshot(missing) == {"items": {}, "category_ts": {}}
+
+    plain = tmp_path / "plain.json"
+    plain.write_text(json.dumps({"items": {"AA-12": {"min": 100}}}), encoding="utf-8")
+    loaded_plain = load_existing_snapshot(plain)
+    assert loaded_plain["items"] == {"AA-12": {"min": 100}}
+    assert loaded_plain["category_ts"] == {}
+
+    gz = tmp_path / "data.json.gz"
+    gz.write_bytes(_make_snapshot_bytes())
+    loaded_gz = load_existing_snapshot(gz)
+    assert "AA-12" in loaded_gz["items"]
+
+    non_dict = tmp_path / "list.json"
+    non_dict.write_text("[1, 2, 3]", encoding="utf-8")
+    assert load_existing_snapshot(non_dict) == {"items": {}, "category_ts": {}}
+
+
+def test_build_price_snapshot_main_writes_gzipped_output_and_stops_on_cooldown(
+    tmp_path, monkeypatch
+):
+    import sys
+    import scripts.build_price_snapshot as bps
+
+    out_path = tmp_path / "outpost-zone.json.gz"
+    out_path.write_bytes(
+        gzip.compress(
+            json.dumps(
+                {
+                    "items": {"Old Item": {"min": 50, "avg": 50, "count": 1, "ts": 1.0}},
+                    "category_ts": {},
+                }
+            ).encode("utf-8")
+        )
+    )
+    calls: list[str] = []
+
+    class FakeClient:
+        def __init__(self, **kwargs):
+            self._cooldown = False
+            self.last_status_code = 200
+
+        def fetch_category_prices(self, category, trade_zone="Outpost Zone"):
+            calls.append(category)
+            if len(calls) == 1:
+                return {"AA-12": (70000, 72000, 3)}
+            self._cooldown = True
+            self.last_status_code = 429
+            return {}
+
+        def is_in_cooldown(self):
+            return self._cooldown
+
+    monkeypatch.setattr(bps, "DFProfilerMarketClient", FakeClient)
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "build_price_snapshot.py",
+            "--zone",
+            "Outpost Zone",
+            "--out",
+            str(out_path),
+            "--delay",
+            "1.5",
+            "--max-categories",
+            "3",
+        ],
+    )
+    assert bps.main() == 0
+    saved = json.loads(gzip.decompress(out_path.read_bytes()).decode("utf-8"))
+    assert saved["trade_zone"] == "Outpost Zone"
+    assert "Old Item" in saved["items"]
+    assert saved["items"]["AA-12"]["min"] == 70000
+    assert len(calls) == 2
+
+
+def test_parse_snapshot_bytes_skips_invalid_entries():
+    from df_tracker.data.price_snapshot import parse_snapshot_bytes
+
+    assert parse_snapshot_bytes(b"[1, 2]") == []
+    assert parse_snapshot_bytes(b'{"items": []}') == []
+
+    payload = {
+        "updated_at": 500.0,
+        "trade_zone": "",
+        "items": {
+            "Good": {"min": 100, "avg": 120, "count": 2},
+            "NotMapping": "bad",
+            "BadType": {"min": "abc"},
+            "Zero": {"min": 0},
+            "Negative": {"min": -10},
+            "   ": {"min": 50},
+        },
+    }
+    records = parse_snapshot_bytes(json.dumps(payload).encode("utf-8"), fallback_zone="Fallback")
+    assert len(records) == 1
+    assert records[0].item_name == "Good"
+    assert records[0].trade_zone == "Fallback"
+    assert records[0].updated_at == 500.0
+
+
+def test_default_fetch_handles_200_304_and_500(monkeypatch):
+    import io
+    import urllib.error
+    import urllib.request
+    from df_tracker.data.price_snapshot import _default_fetch
+
+    class FakeResp:
+        def __init__(self, status, body, headers):
+            self.status = status
+            self._body = body
+            self.headers = headers
+
+        def read(self):
+            return self._body
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+    seen_headers: list[dict] = []
+
+    def ok_urlopen(req, timeout=12.0):
+        seen_headers.append(dict(req.headers))
+        return FakeResp(200, b"payload", {"ETag": '"e1"'})
+
+    monkeypatch.setattr(urllib.request, "urlopen", ok_urlopen)
+    assert _default_fetch("https://example.com/p.gz", etag='"e0"') == (200, b"payload", '"e1"')
+    assert seen_headers[0].get("If-none-match") == '"e0"'
+
+    def err_304(req, timeout=12.0):
+        raise urllib.error.HTTPError(req.full_url, 304, "Not Modified", {}, io.BytesIO())
+
+    monkeypatch.setattr(urllib.request, "urlopen", err_304)
+    assert _default_fetch("https://example.com/p.gz", etag='"e1"') == (304, b"", '"e1"')
+
+    def err_500(req, timeout=12.0):
+        raise urllib.error.HTTPError(req.full_url, 500, "Error", {}, io.BytesIO())
+
+    monkeypatch.setattr(urllib.request, "urlopen", err_500)
+    assert _default_fetch("https://example.com/p.gz") == (500, b"", None)
+
+
+def test_price_snapshot_client_and_background_sync_edge_cases(tmp_path):
+    with Database(tmp_path / "edge.db") as db:
+        empty_client = PriceSnapshotClient(db, url_template="")
+        assert empty_client.sync_zone("Outpost Zone") == 0
+
+        def boom_fetch(url, *, etag=None, timeout=12.0):
+            raise OSError("offline")
+
+        assert PriceSnapshotClient(db, fetch_fn=boom_fetch).sync_zone("Outpost Zone") == 0
+
+        def bad_payload(url, *, etag=None, timeout=12.0):
+            return 200, b"not-json", '"bad"'
+
+        assert PriceSnapshotClient(db, fetch_fn=bad_payload).sync_zone("Outpost Zone") == 0
+
+        def status_404(url, *, etag=None, timeout=12.0):
+            return 404, b"", None
+
+        assert PriceSnapshotClient(db, fetch_fn=status_404).sync_zone("Outpost Zone") == 0
+
+    noop_sync = BackgroundSnapshotSync(
+        str(tmp_path / "noop.db"),
+        trade_zone_provider=lambda: "Outpost Zone",
+        on_updated=lambda: None,
+        url_template="",
+    )
+    noop_sync.start()
+    noop_sync.stop()
+
+    called = threading.Event()
+    err_sync = BackgroundSnapshotSync(
+        str(tmp_path / "err.db"),
+        trade_zone_provider=lambda: "Outpost Zone",
+        on_updated=lambda: (_ for _ in ()).throw(RuntimeError("callback fail")),
+        fetch_fn=lambda url, *, etag=None, timeout=12.0: (
+            called.set() or (200, _make_snapshot_bytes(), '"v1"')
+        ),
+    )
+    err_sync.start()
+    err_sync.start()
+    try:
+        assert called.wait(timeout=3.0)
+    finally:
+        err_sync.stop(timeout=2.0)

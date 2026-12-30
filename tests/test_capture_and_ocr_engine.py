@@ -1120,3 +1120,252 @@ def test_rapid_ocr_reads_yellow_banked_xp_line(real_ocr_engine: RapidOcrEngine) 
     reading, _ = real_ocr_engine.read_xp(Image.fromarray(pixels))
     assert reading is not None
     assert (reading.level, reading.current_xp) == (184, 21_521_000)
+
+
+def test_sort_ocr_lines_and_engine_timing_and_fallbacks() -> None:
+    from df_tracker.capture.ocr_engine import _sort_ocr_lines
+
+    lines = [
+        OcrLine("right", 0.9, ((100, 10), (140, 10), (140, 26), (100, 26))),
+        OcrLine("left", 0.9, ((10, 12), (50, 12), (50, 28), (10, 28))),
+        OcrLine("nobox", 0.9, ()),
+        OcrLine("row2", 0.9, ((20, 60), (60, 60), (60, 76), (20, 76))),
+    ]
+    ordered = _sort_ocr_lines(lines)
+    assert [line.text for line in ordered] == ["nobox", "left", "right", "row2"]
+
+    timings: list[float] = []
+    calls = {"n": 0}
+
+    def factory() -> Any:
+        def _run(_arr: np.ndarray) -> Any:
+            calls["n"] += 1
+            if calls["n"] == 1:
+                return ([], [0.01])
+            if calls["n"] == 2:
+                return ([[[[0, 0], [10, 0], [10, 10], [0, 10]], "Cash: $777", 0.95]], [0.01])
+            return ([[[[0, 0], [10, 0], [10, 10], [0, 10]], "LVL 10: 50K / 100K (50%)", 0.95]], [0.01])
+
+        return _run
+
+    engine = RapidOcrEngine(engine_factory=factory, on_ocr_timing=timings.append)
+    img = np.zeros((24, 80, 3), dtype=np.uint8)
+    cash_reading, _ = engine.read_cash(img)
+    assert cash_reading is None or cash_reading.amount == 777
+    assert timings
+
+    no_pre = RapidOcrEngine(engine_factory=factory, enable_preprocessing=False)
+    xp_reading, _ = no_pre.read_xp(img)
+    assert xp_reading is not None and xp_reading.level == 10
+
+    calls_loot = {"n": 0}
+
+    def loot_factory() -> Any:
+        def _run(_arr: np.ndarray) -> Any:
+            calls_loot["n"] += 1
+            if calls_loot["n"] < 3:
+                return ([[[[0, 0], [10, 0], [10, 10], [0, 10]], "   ", 0.9]], [0.01])
+            return ([[[[0, 0], [10, 0], [10, 10], [0, 10]], "ITEM FOUND\nBandages\nYES [E]", 0.95]], [0.01])
+
+        return _run
+
+    loot_engine = RapidOcrEngine(engine_factory=loot_factory)
+    loot_reading, _ = loot_engine.read_loot(Image.new("RGB", (60, 40), (10, 10, 10)))
+    assert loot_reading is not None and loot_reading.item_name == "Bandages"
+
+
+def test_looks_like_loot_modal_and_capture_worker_controls(tmp_path: Path) -> None:
+    import time
+    from df_tracker.capture.ocr_engine import _looks_like_loot_modal
+
+    assert _looks_like_loot_modal(np.zeros((0, 0), dtype=np.uint8)) is False
+    assert _looks_like_loot_modal(np.zeros((10, 10, 3), dtype=np.uint8)) is False
+    assert _looks_like_loot_modal(np.full((30, 60), 200, dtype=np.uint8)) is False
+
+    dark_only = np.full((30, 60), 20, dtype=np.uint8)
+    assert _looks_like_loot_modal(dark_only) is False
+
+    modal = np.full((30, 60), 20, dtype=np.uint8)
+    modal[2:5, 20:40] = 240
+    modal[22:25, 20:40] = 240
+    assert _looks_like_loot_modal(modal) is True
+
+    class _StaticGrabber:
+        def __init__(self, img: Image.Image) -> None:
+            self.img = img
+
+        def grab_region(self, _wr: WindowRect, _reg: NormalizedRegion) -> Image.Image:
+            return self.img
+
+        def close(self) -> None:
+            pass
+
+    backend = FakeWin32Backend([_titled_window(1, "Dead Frontier", "DeadFrontier.exe")])
+    backend.foreground_hwnd = 1
+    statuses: list[tuple[str, str]] = []
+    errors: list[Exception] = []
+    events: list[CaptureEvent] = []
+    stub_ocr = _StubOcrEngine(loot_text="Nothing found")
+    worker = CaptureWorker(
+        window_helper=Win32WindowHelper(backend=backend),
+        grabber=_StaticGrabber(Image.fromarray(modal, mode="L").convert("RGB")),
+        ocr_engine=stub_ocr,
+        poll_interval_seconds=0.05,
+        save_crop_thumbnails=True,
+        crop_dir=tmp_path / "crops",
+        on_event=events.append,
+        on_loot_status=lambda st, msg: statuses.append((st, msg)),
+        on_error=errors.append,
+    )
+
+    with pytest.raises(ValueError):
+        CaptureWorker(poll_interval_seconds=0.0)
+    with pytest.raises(ValueError):
+        worker.set_poll_interval(-1.0)
+
+    worker.set_poll_interval(0.1)
+    worker.set_regions(INNER_CITY_CAPTURE_REGIONS)
+    worker.set_loot_key("E")
+    worker.set_outpost_mode(False)
+    worker.set_save_crop_thumbnails(True, tmp_path / "crops2")
+    worker._enqueue_loot_crop(1.0, Image.new("RGB", (20, 20)), manual_trigger=False)
+    for idx in range(12):
+        worker._enqueue_loot_crop(float(idx), Image.new("RGB", (20, 20)), manual_trigger=False)
+
+    worker.start()
+    try:
+        worker.start()
+        worker.trigger_loot_snapshot()
+        time.sleep(0.25)
+    finally:
+        worker.stop(timeout=2.0)
+
+    assert worker.is_running is False
+    assert any(st == "missed" for st, _ in statuses)
+
+    class _BoomOcr(_StubOcrEngine):
+        def read_loot(self, _image: Image.Image) -> tuple[None, OcrResult]:
+            raise RuntimeError("ocr crash")
+
+    boom_errors: list[Exception] = []
+    boom_statuses: list[tuple[str, str]] = []
+    boom_worker = CaptureWorker(
+        window_helper=Win32WindowHelper(backend=backend),
+        grabber=_StaticGrabber(Image.fromarray(modal, mode="L").convert("RGB")),
+        ocr_engine=_BoomOcr(),
+        on_error=boom_errors.append,
+        on_loot_status=lambda st, msg: boom_statuses.append((st, msg)),
+    )
+    boom_worker._enqueue_loot_crop(1.0, Image.new("RGB", (20, 20)), manual_trigger=True, require_anchor=False)
+    boom_worker._loot_queue.put(None)
+    boom_worker._process_loot_queue()
+    assert boom_errors
+    assert any("OCR error" in msg for _, msg in boom_statuses)
+
+
+def test_capture_worker_xp_and_cash_frame_diff_cache_and_dedup() -> None:
+    class _StaticGrabber:
+        def grab_region(self, _wr: WindowRect, _reg: NormalizedRegion) -> Image.Image:
+            return Image.new("RGB", (64, 20), (15, 15, 15))
+
+        def close(self) -> None:
+            pass
+
+    now = [100.0]
+    backend = FakeWin32Backend([_titled_window(1, "Dead Frontier", "DeadFrontier.exe")])
+    backend.foreground_hwnd = 1
+    ocr = _StubOcrEngine(loot_text="ITEM FOUND\nBandages\nYES [E]")
+    worker = CaptureWorker(
+        window_helper=Win32WindowHelper(backend=backend),
+        grabber=_StaticGrabber(),
+        ocr_engine=ocr,
+        clock=lambda: now[0],
+    )
+    first = worker.poll_once()
+    assert first is not None and first.xp is not None and first.cash is not None
+    now[0] = 102.0
+    second = worker.poll_once()
+    assert second is not None and second.xp == first.xp and second.cash == first.cash
+
+    crop = Image.new("RGB", (32, 20), (10, 10, 10))
+    reading, _ = ocr.read_loot(crop)
+    assert reading is not None
+    r1, _ = worker._finalize_loot_result(crop, reading, "ITEM FOUND", 10.0, manual_trigger=False)
+    r2, _ = worker._finalize_loot_result(crop, reading, "ITEM FOUND", 11.0, manual_trigger=False)
+    assert r1 is not None and r2 is None
+
+
+def test_screen_grabber_and_preprocess_edge_cases() -> None:
+    from df_tracker.capture.screen_grabber import _otsu_from_hist, _otsu_threshold
+
+    with pytest.raises(ValueError):
+        preprocess_hud_crop(Image.new("RGB", (10, 10)), scale=0)
+    with pytest.raises(ValueError):
+        preprocess_hud_crop(Image.new("RGB", (10, 10)), pad=-1)
+    with pytest.raises(ValueError):
+        preprocess_white_hud_crop(Image.new("RGB", (10, 10)), scale=0)
+    with pytest.raises(ValueError):
+        preprocess_white_hud_crop(Image.new("RGB", (10, 10)), pad=-1)
+
+    fixed = preprocess_hud_crop(
+        Image.new("RGB", (10, 10), (100, 100, 100)),
+        threshold=128,
+        invert_dark_bg=False,
+        scale=1,
+        pad=0,
+    )
+    assert fixed.size == (10, 10)
+    assert _otsu_from_hist(np.zeros(256, dtype=np.float64)) == 128
+    assert _otsu_threshold(np.zeros((0, 0), dtype=np.uint8)) == 128
+    assert frame_diff_score(np.zeros((0, 0), dtype=np.uint8), np.zeros((4, 4), dtype=np.uint8)) == 0.0
+    assert frame_diff_score(np.zeros((4, 4), dtype=np.uint8), np.zeros((8, 8), dtype=np.uint8)) == 0.0
+    assert region_to_pixel_rect(WindowRect(0, 0, 0, 0), NormalizedRegion(0.1, 0.1, 0.5, 0.5)).is_valid is False
+    assert region_to_pixel_rect(WindowRect(0, 0, 100, 100), NormalizedRegion(0.1, 0.1, 0.0, 0.5)).is_valid is False
+
+    class _FailingCloseSession:
+        def close(self) -> None:
+            raise RuntimeError("close fail")
+
+    grabber = ScreenGrabber(mss_factory=_FailingCloseSession)
+    with pytest.raises(ValueError):
+        grabber.grab_rect(PixelRect(0, 0, 0, 10))
+    grabber._get_session()
+    grabber.close()
+
+
+def test_win32_window_virtual_keys_and_helper_edge_cases() -> None:
+    from df_tracker.capture.win32_window import (
+        enable_dpi_awareness,
+        set_app_user_model_id,
+        set_process_below_normal_priority,
+    )
+
+    assert virtual_key_code("0x46") == 0x46
+    assert virtual_key_code("F5") == 0x74
+    assert virtual_key_code("9") == ord("9")
+    for bad in (0, 0x100, "", "UNKNOWN_KEY"):
+        with pytest.raises(ValueError):
+            virtual_key_code(bad)  # type: ignore[arg-type]
+
+    entry = _titled_window(5, "Dead Frontier", "DeadFrontier.exe")
+    backend = FakeWin32Backend([entry])
+    helper = Win32WindowHelper(backend=backend)
+    assert helper.find_game_window() is not None
+    entry.is_visible = False
+    assert helper.find_game_window() is None
+    assert helper.enable_borderless(999) is False
+    assert helper.restore_borderless(999) is False
+
+    entry.is_visible = True
+    entry.monitor_rect = WindowRect(0, 0, 0, 0)
+    assert helper.enable_borderless(5) is False
+    entry.monitor_rect = WindowRect(0, 0, 1920, 1080)
+    assert helper.enable_borderless(5) is True
+    assert helper.enable_borderless(5) is True
+    assert helper.restore_borderless(5) is True
+
+    poller = helper.create_key_poller("F")
+    poller.reset()
+    assert isinstance(set_app_user_model_id(), bool)
+    assert isinstance(enable_dpi_awareness(), bool)
+    assert isinstance(set_process_below_normal_priority(), bool)

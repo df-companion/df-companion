@@ -167,3 +167,56 @@ def test_timer_manager_persists_state_and_alert_flags_across_sqlite_restarts(tmp
         assert [a.threshold_seconds for a in alerts_expired] == [0]
         assert final_manager.tick() == []
         assert final_manager.get_active_states() == []
+
+
+def test_timer_manager_reset_timer_and_empty_next_expiring():
+    from df_tracker.core.models import TimerPreset
+    from df_tracker.core.timers import TimerManager
+
+    clock = FakeClock(1_700_002_800.0 + 300.0)
+    mgr = TimerManager(clock=clock)
+    assert mgr.next_expiring() is None
+    assert mgr.reset_timer(999) is None
+    assert mgr.reload() == []
+
+    custom = mgr.add_custom_timer("Buff", 600.0)
+    assert custom.id is not None
+    clock.advance(500.0)
+    reset_custom = mgr.reset_timer(custom.id)
+    assert reset_custom is not None
+    assert reset_custom.expires_at == clock() + 600.0
+
+    boss = mgr.start_preset(TimerPreset.BOSS_CYCLE)
+    assert boss.id is not None
+    clock.advance(100.0)
+    reset_boss = mgr.reset_timer(boss.id)
+    assert reset_boss is not None
+    assert reset_boss.expires_at == 1_700_002_800.0 + 3_600.0
+
+
+def test_perf_monitor_tracks_ocr_ui_spikes_and_formats_compact(monkeypatch):
+    import df_tracker.core.perf_monitor as pm
+
+    wall = [100.0]
+    cpu = [10.0]
+    monkeypatch.setattr(pm.time, "perf_counter", lambda: wall[0])
+    monkeypatch.setattr(pm.time, "process_time", lambda: cpu[0])
+
+    monitor = pm.PerfMonitor(window_size=10, ui_spike_ms=50.0, ocr_spike_ms=800.0)
+    assert monitor.record_ocr_ms(200.0) is False
+    assert monitor.record_ocr_ms(950.0) is True
+    assert monitor.record_ui_ms(10.0) is False
+    assert monitor.record_ui_ms(75.0) is True
+
+    wall[0] = 102.0
+    cpu[0] = 10.5
+    snap = monitor.snapshot()
+    assert snap.last_ocr_ms == 950.0
+    assert snap.max_ocr_ms == 950.0
+    assert snap.last_ui_ms == 75.0
+    assert snap.max_ui_ms == 75.0
+    assert snap.spike_count == 2
+    assert snap.cpu_percent > 0.0
+    compact = monitor.format_compact()
+    assert "App CPU:" in compact
+    assert "Spikes: 2" in compact

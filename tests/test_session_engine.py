@@ -448,3 +448,38 @@ def test_banked_xp_counts_toward_rates_and_levelling_up_does_not_double_count_it
     engine.ingest_xp(_xp(185, 14_500_000, 7_100_000), timestamp=120.0)
     after = engine.snapshot(timestamp=120.0)
     assert (after.level, after.level_ups, after.xp_gained) == (185, 1, 14_600_000)
+
+
+def test_session_engine_validation_and_negative_cash_and_window_resizing():
+    with pytest.raises(ValueError):
+        SessionEngine(rolling_window_seconds=0.0)
+    with pytest.raises(ValueError):
+        SessionEngine(live_window_seconds=-5.0)
+
+    engine = SessionEngine(rolling_window_seconds=120.0, live_window_seconds=30.0)
+    assert engine.boost_multiplier == 1.0
+    assert engine.live_window_seconds == 30.0
+    assert engine.rolling_window_seconds == 120.0
+    with pytest.raises(ValueError):
+        engine.set_live_window_seconds(0.0)
+    with pytest.raises(ValueError):
+        engine.set_rolling_window_seconds(0.0)
+
+    engine.start(timestamp=0.0)
+    engine.ingest_cash(-500, timestamp=1.0)
+    assert engine.snapshot(timestamp=1.0).current_cash is None
+
+    engine.ingest_cash(1_000, timestamp=10.0)
+    engine.ingest_cash(1_500, timestamp=20.0)
+    engine.set_live_window_seconds(15.0)
+    engine.set_rolling_window_seconds(60.0)
+    assert engine._window_totals(0.0, 60.0) == (0, 0, 0.0)
+    assert engine._window_totals(39.0, 20.0)[1] == 500
+    assert engine._window_totals(40.0, 20.0)[1] == 0
+    assert engine._window_totals(10.0, 20.0)[1] == 500
+
+    engine.pause(timestamp=25.0)
+    engine.observe_boost(2.0)
+    assert engine.boost_multiplier == 1.0
+    engine.ingest_cash(2_000, timestamp=30.0)
+    assert engine.snapshot(timestamp=30.0).cash_gained == 500
