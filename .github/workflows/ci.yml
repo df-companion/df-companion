@@ -33,6 +33,6 @@ jobs:
       - name: Syntax check
         run: python -m compileall -q df_tracker tests run.py
       - name: Run pytest suite
-        run: python -m pytest -q
+        run: python -m pytest -q --cov=df_tracker --cov=scripts.build_price_snapshot --cov-report=term-missing --cov-fail-under=90
       - name: Headless smoke test
         run: python run.py --smoke-test
