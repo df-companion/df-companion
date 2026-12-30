@@ -13,7 +13,12 @@ from PySide6.QtCore import QCoreApplication, QObject, QPoint, QRect, QTimer, Sig
 from PySide6.QtGui import QGuiApplication
 from PySide6.QtWidgets import QFileDialog
 
-from df_tracker.capture.ocr_engine import CaptureEvent, CaptureWorker, RapidOcrEngine
+from df_tracker.capture.ocr_engine import (
+    CaptureEvent,
+    CaptureStatus,
+    CaptureWorker,
+    RapidOcrEngine,
+)
 from df_tracker.capture.screen_grabber import (
     DEFAULT_CAPTURE_REGIONS,
     NormalizedRegion,
@@ -126,6 +131,7 @@ def default_settings() -> dict[str, Any]:
         "auto_session_inner_city": True,
         "trade_zone": "Outpost Zone",
         "live_market_lookup": True,
+        "min_loot_take_value": 10_000,
         "price_snapshot_url": DEFAULT_SNAPSHOT_URL_TEMPLATE,
         "onboarding_completed": False,
         "poll_interval_seconds": 1.0,
@@ -491,6 +497,7 @@ class DFTrackerApp(QObject):
         d.trade_zone_changed.connect(self.set_trade_zone)
         d.sync_price_snapshot_requested.connect(self.sync_price_snapshot_now)
         d.live_market_lookup_changed.connect(self.set_live_market_lookup)
+        d.min_loot_take_value_changed.connect(self.set_min_loot_take_value)
         d.poll_interval_changed.connect(self.set_poll_interval)
         d.live_window_changed.connect(self.set_live_window_seconds)
         d.rolling_window_changed.connect(self.set_rolling_window_seconds)
@@ -696,6 +703,27 @@ class DFTrackerApp(QObject):
 
     def set_live_market_lookup(self, enabled: bool) -> None:
         self._save_setting("live_market_lookup", bool(enabled))
+
+    def set_min_loot_take_value(self, value: int) -> None:
+        clamped = max(0, int(value))
+        self._save_setting("min_loot_take_value", clamped)
+        entries = self.valuation_engine.entries_view
+        if entries:
+            self.overlay.set_current_loot(entries[-1], min_take_value=clamped)
+
+    def mark_last_loot_discarded(self) -> None:
+        entries = self.valuation_engine.entries_view
+        if not entries:
+            return
+        updated = self.valuation_engine.mark_entry_discarded(len(entries) - 1, True)
+        if updated is not None:
+            self.overlay.set_current_loot(
+                updated,
+                min_take_value=int(self._settings.get("min_loot_take_value", 10_000)),
+            )
+            self._on_loot_status("removed", f"DISCARDED: {updated.item_name}")
+            self._refresh_loot_views()
+            self._refresh_live_views()
 
     def set_poll_interval(self, seconds: float) -> None:
         clamped = max(0.25, min(5.0, float(seconds)))
@@ -926,6 +954,12 @@ class DFTrackerApp(QObject):
         if boost_now != boost_before:
             self.dashboard.set_boost_multiplier_display(boost_now)
 
+        if event.loot_decision == "discarded":
+            self.mark_last_loot_discarded()
+            return
+        if event.loot_decision == "taken":
+            return
+
         if event.loot is not None and not self.session_engine.is_paused:
             entry = self.valuation_engine.add_loot_reading(
                 event.loot,
@@ -936,6 +970,10 @@ class DFTrackerApp(QObject):
                 scrap_value=entry.scrap_value,
                 market_value=entry.market_value,
                 timestamp=ts,
+            )
+            self.overlay.set_current_loot(
+                entry,
+                min_take_value=int(self._settings.get("min_loot_take_value", 10_000)),
             )
             self._refresh_loot_views()
 

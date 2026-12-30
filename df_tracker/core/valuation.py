@@ -53,6 +53,30 @@ def determine_valuation_action(
     return 0, ValuationAction.UNKNOWN
 
 
+def evaluate_loot_verdict(
+    best_value: int,
+    action: ValuationAction,
+    min_take_value: int = 10_000,
+    *,
+    discarded: bool = False,
+) -> tuple[str, str]:
+    """Return (display_label, state) for the Mini Overlay take/skip verdict row."""
+    if discarded:
+        return "DISCARDED", "discarded"
+    threshold = max(0, int(min_take_value))
+    value = max(0, int(best_value))
+    if value >= 1_000_000:
+        val_str = f"${value / 1_000_000:.2f}M"
+    elif value >= 1_000:
+        val_str = f"${value / 1_000:.1f}K"
+    else:
+        val_str = f"${value:,}"
+    if action == ValuationAction.CASH or value >= threshold:
+        return f"TAKE ({action.value} {val_str})", "take"
+    thresh_str = f"${threshold / 1_000:.0f}K" if threshold >= 1_000 and threshold % 1_000 == 0 else f"${threshold:,}"
+    return f"SKIP (< {thresh_str})", "skip"
+
+
 def money_per_hour_history(
     samples: Sequence[SampleRecord], loot_events: Sequence[LootEventRecord]
 ) -> list[float]:
@@ -127,6 +151,9 @@ class ValuationEngine:
         self._summary_cache = SessionValuationSummary()
 
     def _add_entry_to_totals(self, entry: ValuatedLootItem) -> None:
+        if entry.discarded:
+            self._summary_cache = None
+            return
         if entry.kind == LootKind.CASH.value:
             self._cash_total += entry.cash_value
             self._cash_drop_count += 1
@@ -356,6 +383,17 @@ class ValuationEngine:
         updated = replace(self._entries[index], corrected=True)
         self._entries[index] = updated
         self._persist_updated_entry(updated)
+        self._revision += 1
+        return updated
+
+    def mark_entry_discarded(
+        self, index: int, discarded: bool = True
+    ) -> Optional[ValuatedLootItem]:
+        if index < 0 or index >= len(self._entries):
+            return None
+        updated = replace(self._entries[index], discarded=bool(discarded))
+        self._entries[index] = updated
+        self._recompute_totals()
         self._revision += 1
         return updated
 

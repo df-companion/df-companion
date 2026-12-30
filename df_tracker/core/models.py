@@ -253,6 +253,7 @@ class ValuatedLootItem:
     crop_path: str = ""
     corrected: bool = False
     event_id: Optional[int] = None
+    discarded: bool = False
 
 
 @dataclass(frozen=True, slots=True)

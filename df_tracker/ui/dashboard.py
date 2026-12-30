@@ -129,6 +129,8 @@ OVERLAY_ROW_LABELS: dict[str, str] = {
     "eta": "Level-Up ETA",
     "money_rate": "Total $ / hr & Breakdown",
     "session": "Session Duration / Net EXP / Deaths",
+    "current_loot": "Current Loot Item & Value",
+    "loot_verdict": "Take / Skip Loot Verdict",
     "last_loot": "Last Loot & OCR Feedback",
     "timer": "Next-Expiring Timer",
     "hotkeys": "Shortcut Hints Bar",
@@ -623,6 +625,7 @@ class DashboardWindow(QMainWindow):
     trade_zone_changed = Signal(str)
     sync_price_snapshot_requested = Signal()
     live_market_lookup_changed = Signal(bool)
+    min_loot_take_value_changed = Signal(int)
     poll_interval_changed = Signal(float)
     live_window_changed = Signal(int)
     rolling_window_changed = Signal(int)
@@ -1508,6 +1511,17 @@ class DashboardWindow(QMainWindow):
         self.live_market_checkbox.toggled.connect(self._on_live_market_toggled)
         market_form.addRow("Live Pricing:", self.live_market_checkbox)
 
+        self.min_loot_take_spin = QSpinBox(market_group)
+        self.min_loot_take_spin.setRange(0, 10_000_000)
+        self.min_loot_take_spin.setSingleStep(1_000)
+        self.min_loot_take_spin.setPrefix("$")
+        self.min_loot_take_spin.setValue(10_000)
+        self.min_loot_take_spin.valueChanged.connect(
+            lambda val: None if self._loading_settings else self.min_loot_take_value_changed.emit(int(val))
+        )
+        self._guard_wheel(self.min_loot_take_spin)
+        market_form.addRow("Min Take Value:", self.min_loot_take_spin)
+
         self.poll_interval_spinbox = QDoubleSpinBox(market_group)
         self.poll_interval_spinbox.setRange(0.25, 5.0)
         self.poll_interval_spinbox.setSingleStep(0.25)
@@ -2093,7 +2107,7 @@ class DashboardWindow(QMainWindow):
             align=Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignRight,
         )
 
-        action_val = entry.best_action.value
+        action_val = "SKIPPED" if entry.discarded else entry.best_action.value
         action_theme_key = f"{action_val}:{self._theme.id}"
         badge = self.loot_table.cellWidget(row_idx, 6)
         badge_style = self._badge_styles_by_action.get(action_val) or _badge_style_for_action(
@@ -2127,7 +2141,7 @@ class DashboardWindow(QMainWindow):
             self._set_loot_cell(row_idx, 7, "—", align=Qt.AlignmentFlag.AlignCenter)
 
     def highlight_overlay_settings(self) -> None:
-        self.tabs.setCurrentIndex(5)
+        self.tabs.setCurrentIndex(6)
         self.settings_scroll.ensureWidgetVisible(self.overlay_group, 0, 40)
         accent = self._theme.accent_boost
         self.overlay_group.setStyleSheet(
@@ -2808,6 +2822,9 @@ class DashboardWindow(QMainWindow):
                 self.trade_zone_combo.setCurrentIndex(z_idx)
 
             self.live_market_checkbox.setChecked(bool(settings.get("live_market_lookup", True)))
+            self.min_loot_take_spin.setValue(
+                max(0, int(settings.get("min_loot_take_value", 10_000)))
+            )
             self.poll_interval_spinbox.setValue(
                 max(0.25, min(5.0, float(settings.get("poll_interval_seconds", 1.0))))
             )

@@ -52,7 +52,10 @@ SWP_NOOWNERZORDER = 0x0200
 MONITOR_DEFAULTTONEAREST = 0x00000002
 PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
 
+VK_LBUTTON = 0x01
+VK_E = 0x45
 VK_F = 0x46
+VK_T = 0x54
 
 _NAMED_VIRTUAL_KEYS: dict[str, int] = {
     "BACKSPACE": 0x08,
@@ -216,6 +219,8 @@ class Win32Backend(Protocol):
     def get_monitor_rect_for_window(self, hwnd: int) -> Optional[WindowRect]: ...
 
     def is_key_down(self, vk_code: int) -> bool: ...
+
+    def get_cursor_pos(self) -> tuple[int, int]: ...
 
 
 class _RECT(ctypes.Structure):
@@ -458,6 +463,12 @@ class CtypesWin32Backend:
     def is_key_down(self, vk_code: int) -> bool:
         # High-order bit (0x8000) indicates the key is currently held down.
         return bool(self._user32.GetAsyncKeyState(int(vk_code)) & 0x8000)
+
+    def get_cursor_pos(self) -> tuple[int, int]:
+        pt = _POINT()
+        if not self._user32.GetCursorPos(ctypes.byref(pt)):
+            return (0, 0)
+        return (int(pt.x), int(pt.y))
 
 
 def set_process_below_normal_priority() -> bool:

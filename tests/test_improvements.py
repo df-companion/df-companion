@@ -726,7 +726,7 @@ def test_dashboard_highlights_overlay_settings_and_switches_loot_views() -> None
     dash = DashboardWindow()
     try:
         dash.highlight_overlay_settings()
-        assert dash.tabs.currentIndex() == 5
+        assert dash.tabs.currentIndex() == 6
         assert "border: 2px solid" in dash.overlay_group.styleSheet()
 
         entries = [
@@ -910,6 +910,24 @@ def test_auto_session_starts_on_inner_city_and_stops_on_outpost() -> None:
         tracker.handle_capture_event(CaptureEvent(timestamp=now[0], xp=None, source="capture"))
         now[0] += INNER_CITY_ABSENCE_STOP_SECONDS
         tracker.handle_capture_event(CaptureEvent(timestamp=now[0], xp=None, source="capture"))
+        assert tracker.session_engine.is_paused is True
+        assert tracker.overlay.kpi_texts()["status"] == "PAUSED (INVENTORY)"
+
+        now[0] += 3.0
+        xp_inv = XpReading(level=207, current_xp=13_010_000, target_xp=15_000_000, percent=86.7, precision_step=1000)
+        tracker.handle_capture_event(CaptureEvent(timestamp=now[0], xp=xp_inv, source="capture"))
+        assert tracker._active_session_id == first_sid
+        assert tracker.session_engine.is_paused is False
+
+        from df_tracker.core.models import OutpostSidebarReading
+        now[0] += 5.0
+        tracker.handle_capture_event(
+            CaptureEvent(
+                timestamp=now[0],
+                outpost=OutpostSidebarReading(level=207, current_xp=13_010_000, target_xp=15_000_000, percent=86.7, cash=1000),
+                source="capture",
+            )
+        )
         assert tracker.session_engine.is_paused is True
         assert tracker.overlay.kpi_texts()["status"] == "OUTPOST (STOPPED)"
 

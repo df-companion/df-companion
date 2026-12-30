@@ -57,6 +57,8 @@ OVERLAY_ROW_KEYS: tuple[str, ...] = (
     "eta",
     "money_rate",
     "session",
+    "current_loot",
+    "loot_verdict",
     "last_loot",
     "timer",
     "hotkeys",
@@ -70,6 +72,8 @@ DEFAULT_OVERLAY_ROW_VISIBILITY: dict[str, bool] = {
     "eta": True,
     "money_rate": True,
     "session": True,
+    "current_loot": True,
+    "loot_verdict": True,
     "last_loot": True,
     "timer": True,
     "hotkeys": True,
@@ -382,6 +386,18 @@ class MiniHudOverlay(QWidget):
         self._row_widgets["session"] = session_row
         content_layout.addWidget(session_row)
 
+        cur_loot_row, self._current_loot_label, _ = self._create_kpi_row(
+            content, "CURRENT LOOT", "--", value_role="sub"
+        )
+        self._row_widgets["current_loot"] = cur_loot_row
+        content_layout.addWidget(cur_loot_row)
+
+        verdict_row, self._loot_verdict_label, _ = self._create_kpi_row(
+            content, "VERDICT", "--", value_role="sub"
+        )
+        self._row_widgets["loot_verdict"] = verdict_row
+        content_layout.addWidget(verdict_row)
+
         loot_row, self._last_loot_label, _ = self._create_kpi_row(
             content, "LAST LOOT", "Ready", value_role="sub"
         )
@@ -532,6 +548,49 @@ class MiniHudOverlay(QWidget):
         self._lock_badge.setToolTip(f"{lock_state} [{lk}]")
         self.pause_button.setToolTip(f"Pause / Resume [{ps}]")
         self.minimize_button.setToolTip(f"Minimize / Expand [{mn}]")
+
+    def set_current_loot(
+        self,
+        entry: Optional[Any],
+        *,
+        min_take_value: int = 10_000,
+    ) -> None:
+        from df_tracker.core.valuation import evaluate_loot_verdict
+
+        if entry is None:
+            self._set_label_text(self._current_loot_label, "--")
+            self._set_label_text(self._loot_verdict_label, "--")
+            self._loot_verdict_label.setStyleSheet("")
+            return
+
+        val = (
+            entry.cash_value
+            if getattr(entry, "kind", "item") == "cash"
+            else max(entry.scrap_value, entry.market_value)
+        )
+        qty = max(1, int(getattr(entry, "quantity", 1)))
+        name = str(entry.item_name or "Item")
+        if len(name) > 20:
+            name = name[:19] + "..."
+        qty_sfx = f" x{qty}" if qty > 1 else ""
+        self._set_label_text(
+            self._current_loot_label,
+            f"{name}{qty_sfx} | ${val:,}",
+        )
+        label, state = evaluate_loot_verdict(
+            val,
+            entry.best_action,
+            min_take_value,
+            discarded=bool(getattr(entry, "discarded", False)),
+        )
+        color = {
+            "take": self._theme.accent_boost,
+            "skip": self._theme.accent_warning,
+            "discarded": self._theme.text_muted,
+        }.get(state, self._theme.text_secondary)
+        self._set_label_text(self._loot_verdict_label, label)
+        self._loot_verdict_label.setStyleSheet(f"color: {color}; font-weight: 800;")
+        self._grow_to_fit_text()
 
     def set_loot_feedback(self, state: str, message: str) -> None:
         text = str(message or "").strip() or "Ready"

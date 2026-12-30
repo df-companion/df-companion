@@ -737,4 +737,40 @@ def test_inventory_open_pauses_same_session_while_outpost_starts_new_session(
         qapp.processEvents()
 
 
+def test_app_loot_discard_decision_excludes_value_and_updates_verdict(
+    qapp: QApplication, tmp_path: Path
+) -> None:
+    from df_tracker.app import DFTrackerApp
+    from df_tracker.capture.ocr_engine import CaptureEvent
+    from df_tracker.core.models import LootKind, LootReading
+
+    app = DFTrackerApp(
+        db_path=tmp_path / "discard.db",
+        enable_network=False,
+        auto_start_worker=False,
+    )
+    try:
+        app.set_min_loot_take_value(10_000)
+        app.handle_capture_event(
+            CaptureEvent(
+                timestamp=100.0,
+                loot=LootReading(kind=LootKind.ITEM, item_name="AA-12", quantity=1, raw_text="AA-12"),
+                source="loot_async",
+            )
+        )
+        assert app.valuation_engine.summary().best_loot_total == 48_450
+        assert "TAKE" in app.overlay._loot_verdict_label.text()
+
+        app.handle_capture_event(
+            CaptureEvent(timestamp=101.0, loot_decision="discarded", source="loot_decision")
+        )
+        assert len(app.valuation_engine.entries_view) == 1
+        assert app.valuation_engine.entries_view[0].discarded is True
+        assert app.valuation_engine.summary().best_loot_total == 0
+        assert app.overlay._loot_verdict_label.text() == "DISCARDED"
+    finally:
+        app.shutdown()
+        qapp.processEvents()
+
+
 

@@ -332,3 +332,35 @@ def test_valuation_resolves_comma_qty_ammo_and_seasonal_items():
     assert stocking.market_value == 45000
 
 
+def test_evaluate_loot_verdict_and_discarded_item_excluded_from_totals():
+    from df_tracker.core.models import ValuationAction
+    from df_tracker.core.valuation import ValuationEngine, evaluate_loot_verdict
+    from df_tracker.data.item_catalog import ItemCatalog
+
+    assert evaluate_loot_verdict(14_000, ValuationAction.SELL, 10_000) == (
+        "TAKE (SELL $14.0K)",
+        "take",
+    )
+    assert evaluate_loot_verdict(2_000, ValuationAction.SELL, 10_000) == (
+        "SKIP (< $10K)",
+        "skip",
+    )
+    assert evaluate_loot_verdict(50_000, ValuationAction.SELL, 10_000, discarded=True) == (
+        "DISCARDED",
+        "discarded",
+    )
+    assert evaluate_loot_verdict(500, ValuationAction.CASH, 10_000)[1] == "take"
+
+    engine = ValuationEngine(
+        catalog=ItemCatalog(),
+        price_lookup=lambda name: {"AA-12": 75_000}.get(name),
+    )
+    engine.add_raw_loot("ITEM FOUND\nAA-12\nYES [E]")
+    assert engine.summary().best_loot_total == 75_000
+    updated = engine.mark_entry_discarded(0, True)
+    assert updated is not None and updated.discarded is True
+    assert len(engine.entries_view) == 1
+    assert engine.summary().best_loot_total == 0
+    assert engine.summary().best_combined_total == 0
+
+

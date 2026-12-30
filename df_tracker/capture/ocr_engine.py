@@ -21,7 +21,10 @@ from df_tracker.capture.screen_grabber import (
     to_diff_gray,
 )
 from df_tracker.capture.win32_window import (
+    VK_E,
     VK_F,
+    VK_LBUTTON,
+    VK_T,
     KeyReleasePoller,
     Win32WindowHelper,
     WindowRect,
@@ -426,6 +429,7 @@ class CaptureEvent:
     outpost_under_attack: bool = False
     raw_texts: dict[str, str] = field(default_factory=dict)
     source: str = "capture"
+    loot_decision: str = ""
 
 
 class CaptureWorker:
@@ -502,6 +506,10 @@ class CaptureWorker:
         self._next_passive_loot_at: float = 0.0
         self._modal_open: bool = False
         self._modal_confirm_at: float = 0.0
+        self._decision_sent: bool = False
+        self._prev_e_down: bool = False
+        self._prev_t_down: bool = False
+        self._prev_lbtn_down: bool = False
         self._crop_seq: int = 0
         self._next_boost_poll_at: float = 0.0
         self._next_outpost_probe_at: float = 0.0
@@ -697,6 +705,10 @@ class CaptureWorker:
                         # False -> True edge: queue immediately plus one 150ms fade-in confirm frame.
                         self._modal_open = True
                         self._modal_confirm_at = now + 0.15
+                        self._decision_sent = False
+                        self._prev_e_down = False
+                        self._prev_t_down = False
+                        self._prev_lbtn_down = False
                         self._enqueue_loot_crop(
                             now, loot_crop, manual_trigger=False, require_anchor=True
                         )
@@ -705,12 +717,52 @@ class CaptureWorker:
                         self._enqueue_loot_crop(
                             now, loot_crop, manual_trigger=False, require_anchor=True
                         )
+                    self._check_loot_decision(rect, loot_region, now)
                 else:
                     self._modal_open = False
                     self._modal_confirm_at = 0.0
+                    self._decision_sent = False
             except Exception as exc:
                 if self._on_error is not None:
                     self._on_error(exc)
+
+    def _check_loot_decision(
+        self, rect: WindowRect, loot_region: NormalizedRegion, now: float
+    ) -> None:
+        if self._decision_sent or self._on_event is None:
+            return
+        backend = self._window_helper.backend
+        e_down = bool(backend.is_key_down(VK_E))
+        t_down = bool(backend.is_key_down(VK_T))
+        lbtn_down = bool(backend.is_key_down(VK_LBUTTON))
+        decision = ""
+        if t_down and not self._prev_t_down:
+            decision = "discarded"
+        elif e_down and not self._prev_e_down:
+            decision = "taken"
+        elif lbtn_down and not self._prev_lbtn_down:
+            get_pos = getattr(backend, "get_cursor_pos", None)
+            if callable(get_pos):
+                cx, cy = get_pos()
+                lx = rect.left + rect.width * loot_region.x
+                ly = rect.top + rect.height * loot_region.y
+                lw = rect.width * loot_region.w
+                lh = rect.height * loot_region.h
+                if lx <= cx <= lx + lw and ly <= cy <= ly + lh:
+                    # NO [T] sits on the right half of the DF1 loot modal.
+                    decision = "discarded" if cx > (lx + lw * 0.52) else "taken"
+        self._prev_e_down = e_down
+        self._prev_t_down = t_down
+        self._prev_lbtn_down = lbtn_down
+        if decision:
+            self._decision_sent = True
+            self._on_event(
+                CaptureEvent(
+                    timestamp=now,
+                    source="loot_decision",
+                    loot_decision=decision,
+                )
+            )
 
     def _process_loot_queue(self) -> None:
         while not self._stop_event.is_set():
