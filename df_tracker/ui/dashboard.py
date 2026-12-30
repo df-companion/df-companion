@@ -5,7 +5,15 @@ from pathlib import Path
 from typing import Any, Mapping, Optional, Sequence, Union
 
 from PySide6.QtCore import QEvent, QModelIndex, QObject, QSize, Qt, QTimer, Signal
-from PySide6.QtGui import QCloseEvent, QFocusEvent, QIcon, QKeyEvent, QMouseEvent, QPixmap
+from PySide6.QtGui import (
+    QCloseEvent,
+    QColor,
+    QFocusEvent,
+    QIcon,
+    QKeyEvent,
+    QMouseEvent,
+    QPixmap,
+)
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QCheckBox,
@@ -57,9 +65,21 @@ from df_tracker.core.models import (
     ValuationAction,
 )
 from df_tracker.core.valuation import money_per_hour_history
+from df_tracker.core.perf_monitor import (
+    PerfSample,
+    PerfSnapshot,
+    SpikeEvent,
+    VERDICT_APP_SPIKE,
+    VERDICT_NOT_APP,
+)
 from df_tracker.data.market_client import TRADE_ZONES
 from df_tracker.ui.calibrator import VisualCalibratorWidget
-from df_tracker.ui.charts import ChartPoint, PerformanceChartWidget, format_rate_compact
+from df_tracker.ui.charts import (
+    ChartPoint,
+    PerfTimelineChart,
+    PerformanceChartWidget,
+    format_rate_compact,
+)
 from df_tracker.ui.hotkeys import (
     DEFAULT_HOTKEYS,
     HOTKEY_ACTION_LABELS,
@@ -94,6 +114,7 @@ DASHBOARD_TAB_NAMES: tuple[str, ...] = (
     "Loot Log",
     "Timers",
     "History",
+    "Performance",
     "Calibrate",
     "Settings",
 )
@@ -468,6 +489,15 @@ class LootCorrectionDialog(QDialog):
         buttons.rejected.connect(self.reject)
         layout.addWidget(buttons)
 
+    def selected_item_name(self) -> str:
+        return self.item_combo.currentText().strip()
+
+    def selected_quantity(self) -> int:
+        return int(self.quantity_spin.value())
+
+    def should_learn_alias(self) -> bool:
+        return self.remember_alias_checkbox.isChecked()
+
 
 class LootImageLightboxDialog(QDialog):
     def __init__(
@@ -540,15 +570,6 @@ class LootImageLightboxDialog(QDialog):
         if self._on_fix is not None:
             self._on_fix()
 
-    def selected_item_name(self) -> str:
-        return self.item_combo.currentText().strip()
-
-    def selected_quantity(self) -> int:
-        return int(self.quantity_spin.value())
-
-    def should_learn_alias(self) -> bool:
-        return self.remember_alias_checkbox.isChecked()
-
 
 class DashboardWindow(QMainWindow):
     start_run_requested = Signal()
@@ -564,6 +585,7 @@ class DashboardWindow(QMainWindow):
     loot_pass_requested = Signal()
     loot_fail_requested = Signal()
     tutorial_requested = Signal()
+    log_lag_spike_requested = Signal()
 
     preset_timer_requested = Signal(str)
     custom_timer_requested = Signal(str, float, str)
@@ -686,8 +708,9 @@ class DashboardWindow(QMainWindow):
         self.tabs.addTab(self._build_loot_log_tab(), DASHBOARD_TAB_NAMES[1])
         self.tabs.addTab(self._build_timers_tab(), DASHBOARD_TAB_NAMES[2])
         self.tabs.addTab(self._build_history_tab(), DASHBOARD_TAB_NAMES[3])
-        self.tabs.addTab(self._build_calibrate_tab(), DASHBOARD_TAB_NAMES[4])
-        self.tabs.addTab(self._build_settings_tab(), DASHBOARD_TAB_NAMES[5])
+        self.tabs.addTab(self._build_performance_tab(), DASHBOARD_TAB_NAMES[4])
+        self.tabs.addTab(self._build_calibrate_tab(), DASHBOARD_TAB_NAMES[5])
+        self.tabs.addTab(self._build_settings_tab(), DASHBOARD_TAB_NAMES[6])
         self.tabs.currentChanged.connect(self._on_tab_changed)
 
         root.addWidget(self.tabs, stretch=1)
@@ -1790,6 +1813,7 @@ class DashboardWindow(QMainWindow):
         self.setWindowOpacity(self._dashboard_opacity)
         self.live_chart.set_theme(self._theme)
         self.history_chart.set_theme(self._theme)
+        self.perf_timeline_chart.set_theme(self._theme)
         self.calibrator.set_theme(self._theme)
         self.theme_description_label.setText(self._theme.description)
 
@@ -2557,6 +2581,147 @@ class DashboardWindow(QMainWindow):
         if self.live_loot_feedback_label.property("_fb_state") != state:
             self.live_loot_feedback_label.setProperty("_fb_state", state)
             self.live_loot_feedback_label.setStyleSheet(f"color: {color}; font-weight: 600;")
+
+    def _build_performance_tab(self) -> QWidget:
+        page = QWidget(self)
+        layout = QVBoxLayout(page)
+        layout.setContentsMargins(10, 10, 10, 10)
+        layout.setSpacing(10)
+
+        banner = QLabel(
+            "Monitors DF Companion's own CPU, RAM, OCR latency, and UI tick time. "
+            "Click 'Log Lag Spike Now' right after a game stutter to record proof of whether DF Companion caused it.",
+            page,
+        )
+        banner.setProperty("role", "muted")
+        banner.setWordWrap(True)
+        layout.addWidget(banner)
+
+        kpi_row = QHBoxLayout()
+        kpi_row.setSpacing(8)
+        self.perf_kpi_labels: dict[str, QLabel] = {}
+        for key, title, default in (
+            ("cpu", "App CPU %", "0.0%"),
+            ("ram", "App RAM", "-- MB"),
+            ("ocr", "OCR Latency", "0 ms"),
+            ("ui", "UI Tick", "0.0 ms"),
+            ("spikes", "App Spikes", "0"),
+        ):
+            card = QFrame(page)
+            card.setProperty("card", True)
+            card_layout = QVBoxLayout(card)
+            card_layout.setContentsMargins(10, 6, 10, 6)
+            card_layout.setSpacing(2)
+            t_lbl = QLabel(title, card)
+            t_lbl.setProperty("role", "muted")
+            v_lbl = QLabel(default, card)
+            v_lbl.setStyleSheet("font-size: 16px; font-weight: 800;")
+            card_layout.addWidget(t_lbl)
+            card_layout.addWidget(v_lbl)
+            kpi_row.addWidget(card)
+            self.perf_kpi_labels[key] = v_lbl
+        layout.addLayout(kpi_row)
+
+        action_row = QHBoxLayout()
+        action_row.setSpacing(8)
+        self.log_lag_spike_button = QPushButton("Log Lag Spike Now", page)
+        self.log_lag_spike_button.clicked.connect(self.log_lag_spike_requested.emit)
+        action_row.addWidget(self.log_lag_spike_button)
+
+        self.perf_verdict_label = QLabel("Live Verdict: Not DF Companion", page)
+        self.perf_verdict_label.setStyleSheet("font-weight: 700; padding: 2px 8px;")
+        action_row.addWidget(self.perf_verdict_label)
+        action_row.addStretch(1)
+        layout.addLayout(action_row)
+
+        self.perf_timeline_chart = PerfTimelineChart(page, theme=self._theme)
+        layout.addWidget(self.perf_timeline_chart, stretch=2)
+
+        self.perf_spike_table = QTableWidget(0, 7, page)
+        self.perf_spike_table.setHorizontalHeaderLabels(
+            ["Session Time", "Trigger", "App CPU", "RAM", "OCR ms", "UI ms", "Verdict"]
+        )
+        self.perf_spike_table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+        self.perf_spike_table.setSelectionBehavior(
+            QAbstractItemView.SelectionBehavior.SelectRows
+        )
+        self.perf_spike_table.verticalHeader().setVisible(False)
+        hdr = self.perf_spike_table.horizontalHeader()
+        hdr.setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
+        layout.addWidget(self.perf_spike_table, stretch=2)
+
+        self._rendered_spike_count = 0
+        return page
+
+    def update_performance(
+        self,
+        snapshot: PerfSnapshot,
+        samples: Sequence[PerfSample],
+        spikes: Sequence[SpikeEvent],
+        *,
+        memory_mb: float = 0.0,
+    ) -> None:
+        _set_if_changed(self.perf_kpi_labels["cpu"], f"{snapshot.cpu_percent:.1f}%")
+        _set_if_changed(
+            self.perf_kpi_labels["ram"],
+            f"{memory_mb:.0f} MB" if memory_mb > 0.0 else "-- MB",
+        )
+        _set_if_changed(
+            self.perf_kpi_labels["ocr"],
+            f"{snapshot.last_ocr_ms:.0f} ms (max {snapshot.max_ocr_ms:.0f})",
+        )
+        _set_if_changed(
+            self.perf_kpi_labels["ui"],
+            f"{snapshot.last_ui_ms:.1f} ms (max {snapshot.max_ui_ms:.1f})",
+        )
+        _set_if_changed(self.perf_kpi_labels["spikes"], str(snapshot.spike_count))
+
+        latest_verdict = VERDICT_NOT_APP
+        if samples and samples[-1].is_app_spike:
+            latest_verdict = VERDICT_APP_SPIKE
+        _set_if_changed(self.perf_verdict_label, f"Live Verdict: {latest_verdict}")
+        v_color = (
+            self._theme.accent_danger
+            if latest_verdict == VERDICT_APP_SPIKE
+            else self._theme.status_tracking
+        )
+        if self.perf_verdict_label.property("_verdict") != latest_verdict:
+            self.perf_verdict_label.setProperty("_verdict", latest_verdict)
+            self.perf_verdict_label.setStyleSheet(
+                f"color: {v_color}; font-weight: 800; padding: 2px 8px;"
+            )
+
+        self.perf_timeline_chart.set_data(samples, spikes)
+
+        if len(spikes) != self._rendered_spike_count:
+            self.perf_spike_table.setRowCount(len(spikes))
+            for row_idx, spike in enumerate(reversed(spikes)):
+                values = (
+                    format_duration_hms(spike.elapsed_seconds),
+                    spike.kind,
+                    f"{spike.cpu_percent:.1f}%",
+                    f"{spike.memory_mb:.0f} MB",
+                    f"{spike.ocr_ms:.0f} ms",
+                    f"{spike.ui_ms:.1f} ms",
+                    spike.verdict,
+                )
+                for col_idx, val in enumerate(values):
+                    item = self.perf_spike_table.item(row_idx, col_idx)
+                    if item is None:
+                        item = QTableWidgetItem(val)
+                        item.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
+                        self.perf_spike_table.setItem(row_idx, col_idx, item)
+                    elif item.text() != val:
+                        item.setText(val)
+                    if col_idx == 6:
+                        item.setForeground(
+                            QColor(
+                                self._theme.accent_danger
+                                if spike.verdict == VERDICT_APP_SPIKE
+                                else self._theme.status_tracking
+                            )
+                        )
+            self._rendered_spike_count = len(spikes)
 
     def update_perf_status(self, text: str) -> None:
         _set_if_changed(self.perf_status_label, str(text))

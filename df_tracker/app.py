@@ -23,6 +23,7 @@ from df_tracker.capture.screen_grabber import (
 from df_tracker.capture.win32_window import (
     Win32WindowHelper,
     WindowRect,
+    get_process_memory_mb,
     set_process_below_normal_priority,
     virtual_key_code,
 )
@@ -450,6 +451,7 @@ class DFTrackerApp(QObject):
         d.loot_pass_requested.connect(self.mark_last_loot_pass)
         d.loot_fail_requested.connect(self.mark_last_loot_fail)
         d.tutorial_requested.connect(self.open_onboarding_wizard)
+        d.log_lag_spike_requested.connect(self.log_lag_spike)
 
         d.preset_timer_requested.connect(self.start_preset_timer)
         d.custom_timer_requested.connect(self.add_custom_timer)
@@ -733,6 +735,7 @@ class DFTrackerApp(QObject):
             return self._active_session_id
         now = float(self._clock())
         self.session_engine.start(now)
+        self.perf_monitor.clear_history()
         self.valuation_engine.clear()
         rec = self.db.create_session(
             self.session_engine.to_session_record(ended_at=None, tag=self._run_tag)
@@ -777,6 +780,7 @@ class DFTrackerApp(QObject):
         self._close_active_session()
         now = float(self._clock())
         self.session_engine.start(now)
+        self.perf_monitor.clear_history()
         self.valuation_engine.clear()
         self.dashboard.clear_live_chart()
         rec = self.db.create_session(
@@ -1344,9 +1348,39 @@ class DFTrackerApp(QObject):
             self._refresh_live_views()
             self._last_live_refresh_at = now
         if abs(now - self._last_perf_update_at) >= 2.0:
-            self.dashboard.update_perf_status(self.perf_monitor.format_compact())
+            self._refresh_performance_view(now=now, record_sample=True)
             self._last_perf_update_at = now
         self._sync_auto_hide_overlay()
+
+    def _refresh_performance_view(
+        self,
+        *,
+        now: Optional[float] = None,
+        record_sample: bool = False,
+    ) -> None:
+        ts = float(self._clock()) if now is None else float(now)
+        snap = self.session_engine.snapshot(ts)
+        mem_mb = get_process_memory_mb()
+        if record_sample:
+            self.perf_monitor.sample_tick(
+                snap.active_seconds, memory_mb=mem_mb, timestamp=ts
+            )
+        self.dashboard.update_perf_status(self.perf_monitor.format_compact())
+        self.dashboard.update_performance(
+            self.perf_monitor.snapshot(),
+            self.perf_monitor.history(),
+            self.perf_monitor.spikes(),
+            memory_mb=mem_mb,
+        )
+
+    def log_lag_spike(self) -> None:
+        ts = float(self._clock())
+        snap = self.session_engine.snapshot(ts)
+        mem_mb = get_process_memory_mb()
+        self.perf_monitor.mark_external_lag(
+            snap.active_seconds, memory_mb=mem_mb, timestamp=ts
+        )
+        self._refresh_performance_view(now=ts, record_sample=True)
 
     def _sync_auto_hide_overlay(self) -> None:
         if self._user_hid_overlay or self._active_snipper is not None:

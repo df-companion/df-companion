@@ -40,7 +40,7 @@ def test_dashboard_has_six_tabs_and_updates_live_loot_timers_history_calibrate_a
     dash = DashboardWindow()
     try:
         dash.resize(1120, 760)
-        assert dash.tabs.count() == 6
+        assert dash.tabs.count() == 7
         tab_titles = [dash.tabs.tabText(i) for i in range(dash.tabs.count())]
         assert tuple(tab_titles) == DASHBOARD_TAB_NAMES
 
@@ -487,7 +487,7 @@ def test_run_py_smoke_test_exits_zero_with_summary() -> None:
     )
     assert proc.returncode == 0, proc.stderr
     assert "SMOKE TEST PASSED" in proc.stdout
-    assert "tabs=6" in proc.stdout
+    assert "tabs=7" in proc.stdout
     assert "themes=4" in proc.stdout
 
 
@@ -647,6 +647,15 @@ def test_app_snapshot_status_and_hotkey_actions_and_timer_lifecycle(
         app.set_theme("modern_obsidian")
         app.set_overlay_opacity(0.75)
         assert app.overlay.overlay_opacity == pytest.approx(0.75)
+
+        app.log_lag_spike()
+        assert len(app.perf_monitor.spikes()) == 1
+        assert app.dashboard.perf_spike_table.rowCount() == 1
+        assert app.dashboard.perf_spike_table.item(0, 6).text() in {
+            "Not DF Companion",
+            "App Spike",
+        }
+        assert not app.dashboard.perf_timeline_chart.grab().isNull()
     finally:
         app.shutdown()
         qapp.processEvents()

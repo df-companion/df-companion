@@ -22,6 +22,7 @@ from PySide6.QtGui import (
 from PySide6.QtWidgets import QSizePolicy, QWidget
 
 from df_tracker.core.models import SampleRecord
+from df_tracker.core.perf_monitor import PerfSample, SpikeEvent, VERDICT_APP_SPIKE
 from df_tracker.ui.themes import (
     DEFAULT_THEME_ID,
     THEME_DF_NATIVE,
@@ -742,3 +743,121 @@ class PerformanceChartWidget(QWidget):
 
         painter.setPen(self._text_primary_color)
         painter.drawText(tip_rect, Qt.AlignmentFlag.AlignCenter, text)
+
+
+class PerfTimelineChart(QWidget):
+    def __init__(
+        self,
+        parent: Optional[QWidget] = None,
+        *,
+        theme: Union[str, ThemePalette] = DEFAULT_THEME_ID,
+    ) -> None:
+        super().__init__(parent)
+        self._theme = get_theme(theme)
+        self._samples: list[PerfSample] = []
+        self._spikes: list[SpikeEvent] = []
+        self.setMinimumHeight(200)
+        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
+
+    def set_theme(self, theme: Union[str, ThemePalette]) -> None:
+        self._theme = get_theme(theme)
+        self.update()
+
+    def set_data(
+        self,
+        samples: Sequence[PerfSample],
+        spikes: Sequence[SpikeEvent],
+    ) -> None:
+        self._samples = list(samples)
+        self._spikes = list(spikes)
+        self.update()
+
+    def paintEvent(self, _event: QPaintEvent) -> None:
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        w, h = float(self.width()), float(self.height())
+        painter.fillRect(QRectF(0.0, 0.0, w, h), QColor(self._theme.bg_secondary))
+
+        pad_l, pad_r, pad_t, pad_b = 46.0, 52.0, 26.0, 28.0
+        plot = QRectF(pad_l, pad_t, max(10.0, w - pad_l - pad_r), max(10.0, h - pad_t - pad_b))
+
+        grid_pen = QPen(QColor(self._theme.border_subtle), 1.0)
+        painter.setPen(grid_pen)
+        painter.drawRect(plot)
+        for step in (0.25, 0.5, 0.75):
+            y = plot.top() + plot.height() * step
+            painter.drawLine(QPointF(plot.left(), y), QPointF(plot.right(), y))
+
+        title_font = QFont("Segoe UI", 9, QFont.Weight.DemiBold)
+        painter.setFont(title_font)
+        painter.setPen(QColor(self._theme.accent_xp))
+        painter.drawText(int(plot.left()), 17, "App CPU (%)")
+        painter.setPen(QColor(self._theme.accent_cash))
+        painter.drawText(int(plot.left() + 92), 17, "OCR Latency (ms)")
+        painter.setBrush(QColor(self._theme.status_tracking))
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.drawEllipse(QPointF(plot.left() + 216.0, 12.5), 4.0, 4.0)
+        painter.setPen(QColor(self._theme.status_tracking))
+        painter.drawText(int(plot.left() + 225), 17, "Not DF Companion")
+        painter.setBrush(QColor(self._theme.accent_danger))
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.drawEllipse(QPointF(plot.left() + 344.0, 12.5), 4.0, 4.0)
+        painter.setPen(QColor(self._theme.accent_danger))
+        painter.drawText(int(plot.left() + 353), 17, "App Spike")
+
+        if not self._samples:
+            painter.setPen(QColor(self._theme.text_muted))
+            painter.drawText(plot, Qt.AlignmentFlag.AlignCenter, "Collecting performance telemetry...")
+            return
+
+        t_min = self._samples[0].elapsed_seconds
+        t_max = self._samples[-1].elapsed_seconds
+        t_span = max(1.0, t_max - t_min)
+        cpu_ceil = max(25.0, max(s.cpu_percent for s in self._samples) * 1.15)
+        ocr_ceil = max(200.0, max(s.ocr_ms for s in self._samples) * 1.15)
+
+        axis_font = QFont("Segoe UI", 8)
+        painter.setFont(axis_font)
+        painter.setPen(QColor(self._theme.text_muted))
+        painter.drawText(4, int(plot.top() + 8), f"{cpu_ceil:.0f}%")
+        painter.drawText(4, int(plot.bottom()), "0%")
+        painter.drawText(int(plot.right() + 4), int(plot.top() + 8), f"{ocr_ceil:.0f}ms")
+        painter.drawText(int(plot.right() + 4), int(plot.bottom()), "0ms")
+        painter.drawText(int(plot.left()), int(h - 8), format_elapsed_short(t_min))
+        painter.drawText(int(plot.right() - 42), int(h - 8), format_elapsed_short(t_max))
+
+        def _x(elapsed: float) -> float:
+            return plot.left() + ((elapsed - t_min) / t_span) * plot.width()
+
+        cpu_path = QPainterPath()
+        ocr_path = QPainterPath()
+        for idx, sample in enumerate(self._samples):
+            x = _x(sample.elapsed_seconds)
+            y_cpu = plot.bottom() - min(1.0, max(0.0, sample.cpu_percent / cpu_ceil)) * plot.height()
+            y_ocr = plot.bottom() - min(1.0, max(0.0, sample.ocr_ms / ocr_ceil)) * plot.height()
+            if idx == 0:
+                cpu_path.moveTo(x, y_cpu)
+                ocr_path.moveTo(x, y_ocr)
+            else:
+                cpu_path.lineTo(x, y_cpu)
+                ocr_path.lineTo(x, y_ocr)
+
+        painter.setPen(QPen(QColor(self._theme.accent_xp), 2.0))
+        painter.drawPath(cpu_path)
+        painter.setPen(QPen(QColor(self._theme.accent_cash), 1.6, Qt.PenStyle.DashLine))
+        painter.drawPath(ocr_path)
+
+        for spike in self._spikes:
+            if spike.elapsed_seconds < t_min or spike.elapsed_seconds > t_max:
+                continue
+            sx = _x(spike.elapsed_seconds)
+            color = QColor(
+                self._theme.accent_danger
+                if spike.verdict == VERDICT_APP_SPIKE
+                else self._theme.status_tracking
+            )
+            painter.setPen(QPen(color, 1.2, Qt.PenStyle.DotLine))
+            painter.drawLine(QPointF(sx, plot.top()), QPointF(sx, plot.bottom()))
+            painter.setBrush(color)
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.drawEllipse(QPointF(sx, plot.top() + 8.0), 4.0, 4.0)

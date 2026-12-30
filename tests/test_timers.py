@@ -220,3 +220,18 @@ def test_perf_monitor_tracks_ocr_ui_spikes_and_formats_compact(monkeypatch):
     compact = monitor.format_compact()
     assert "App CPU:" in compact
     assert "Spikes: 2" in compact
+
+    calm = pm.PerfMonitor(window_size=10, ui_spike_ms=50.0, ocr_spike_ms=800.0)
+    calm.record_ocr_ms(120.0, elapsed_seconds=10.0, memory_mb=95.0)
+    calm.record_ui_ms(4.0, elapsed_seconds=10.0, memory_mb=95.0)
+    sample = calm.sample_tick(12.0, memory_mb=96.0)
+    assert sample.is_app_spike is False
+    assert sample.verdict == pm.VERDICT_NOT_APP
+    lag_event = calm.mark_external_lag(15.0, memory_mb=97.0)
+    assert lag_event.verdict == pm.VERDICT_NOT_APP
+    assert "RAM 97 MB" in lag_event.detail
+    assert len(calm.history()) == 1
+    assert len(calm.spikes()) == 1
+    calm.clear_history()
+    assert calm.history() == []
+    assert calm.spikes() == []
