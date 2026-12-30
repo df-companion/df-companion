@@ -29,14 +29,18 @@ jobs:
           mkdir -p snapshots
           git fetch origin prices || true
           git show origin/prices:snapshots/outpost-zone.json.gz > snapshots/outpost-zone.json.gz 2>/dev/null || rm -f snapshots/outpost-zone.json.gz
+          git show origin/prices:snapshots/outpost-zone-history.json.gz > snapshots/outpost-zone-history.json.gz 2>/dev/null || rm -f snapshots/outpost-zone-history.json.gz
 
       - name: Poll DFProfiler politely and build snapshot
-        run: python scripts/build_price_snapshot.py --zone "Outpost Zone" --out snapshots/outpost-zone.json.gz --delay 12.0 --max-categories 6
+        run: python scripts/build_price_snapshot.py --zone "Outpost Zone" --out snapshots/outpost-zone.json.gz --history-out snapshots/outpost-zone-history.json.gz --delay 12.0 --max-categories 6
 
       - name: Publish snapshot to prices branch
         run: |
           if [ ! -f snapshots/outpost-zone.json.gz ]; then exit 0; fi
           mv snapshots/outpost-zone.json.gz /tmp/outpost-zone.json.gz
+          if [ -f snapshots/outpost-zone-history.json.gz ]; then
+            mv snapshots/outpost-zone-history.json.gz /tmp/outpost-zone-history.json.gz
+          fi
           rm -rf snapshots
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
@@ -49,4 +53,8 @@ jobs:
           mkdir -p snapshots
           cp /tmp/outpost-zone.json.gz snapshots/outpost-zone.json.gz
           git add snapshots/outpost-zone.json.gz
+          if [ -f /tmp/outpost-zone-history.json.gz ]; then
+            cp /tmp/outpost-zone-history.json.gz snapshots/outpost-zone-history.json.gz
+            git add snapshots/outpost-zone-history.json.gz
+          fi
           git diff --cached --quiet || (git commit -m "Update Outpost Zone price snapshot" && git push origin prices)

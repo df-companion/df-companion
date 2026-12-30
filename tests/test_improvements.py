@@ -100,7 +100,7 @@ def test_screen_snip_overlay_guided_drag_skip_and_cancel() -> None:
 def test_settings_wheel_guard_blocks_unfocused_scroll_changes() -> None:
     _ensure_qapp()
     dash = DashboardWindow()
-    dash.tabs.setCurrentIndex(5)
+    dash.tabs.setCurrentIndex(7)
     dash.poll_interval_spinbox.clearFocus()
     before = dash.poll_interval_spinbox.value()
 
@@ -726,7 +726,7 @@ def test_dashboard_highlights_overlay_settings_and_switches_loot_views() -> None
     dash = DashboardWindow()
     try:
         dash.highlight_overlay_settings()
-        assert dash.tabs.currentIndex() == 6
+        assert dash.tabs.currentIndex() == 7
         assert "border: 2px solid" in dash.overlay_group.styleSheet()
 
         entries = [

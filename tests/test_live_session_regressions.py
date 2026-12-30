@@ -441,7 +441,7 @@ def test_history_loot_table_gives_item_names_the_widest_column(
         app.handle_capture_event(_loot(name))
     app.save_current_session()
     app.dashboard.resize(1120, 760)
-    app.dashboard.tabs.setCurrentIndex(3)
+    app.dashboard.tabs.setCurrentIndex(4)
     app.dashboard.show()
     qapp.processEvents()
 
@@ -648,7 +648,7 @@ def test_timer_control_buttons_fit_their_cells(
     app.start_preset_timer("boss_cycle")
     app.dashboard.resize(1120, 760)
     app.dashboard.show()
-    app.dashboard.tabs.setCurrentIndex(2)
+    app.dashboard.tabs.setCurrentIndex(3)
     app._refresh_live_views()
     qapp.processEvents()
     buttons = app.dashboard.timers_table.cellWidget(0, 4).findChildren(QPushButton)
@@ -685,7 +685,7 @@ def test_history_shows_full_columns_and_cash_pickup_amounts(
     )
     dashboard.resize(1120, 760)
     dashboard.show()
-    dashboard.tabs.setCurrentIndex(3)
+    dashboard.tabs.setCurrentIndex(4)
     qapp.processEvents()
     table = dashboard.history_table
     for column in range(table.columnCount()):

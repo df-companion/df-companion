@@ -185,6 +185,16 @@ class PriceCacheRecord:
 
 
 @dataclass(frozen=True, slots=True)
+class PriceHistoryPoint:
+    item_name: str
+    trade_zone: str
+    timestamp: float
+    min_price: int
+    avg_price: Optional[int] = None
+    sample_count: int = 0
+
+
+@dataclass(frozen=True, slots=True)
 class OcrAliasRecord:
     raw_text: str
     canonical_name: str

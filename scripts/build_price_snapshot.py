@@ -4,8 +4,10 @@ import argparse
 import gzip
 import json
 from pathlib import Path
+import subprocess
 import sys
 import time
+from typing import Mapping
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO_ROOT))
@@ -95,6 +97,173 @@ def _build_catalog_lookup(catalog_items: list[dict]) -> tuple[dict[str, str], li
     return name_map, sorted(categories)
 
 
+def load_existing_history(path: Path) -> dict:
+    if not path.exists():
+        return {"trade_zone": "Outpost Zone", "items": {}}
+    raw = path.read_bytes()
+    if raw[:2] == b"\x1f\x8b":
+        raw = gzip.decompress(raw)
+    data = json.loads(raw.decode("utf-8"))
+    if not isinstance(data, dict):
+        return {"trade_zone": "Outpost Zone", "items": {}}
+    data.setdefault("trade_zone", "Outpost Zone")
+    data.setdefault("items", {})
+    return data
+
+
+def _downsample_points(
+    points: list[list[int]],
+    *,
+    now: float,
+    retention_days: int,
+    downsample_after_days: int,
+    downsample_bucket_seconds: int,
+) -> list[list[int]]:
+    cutoff = int(now - retention_days * 86400)
+    ds_cutoff = int(now - downsample_after_days * 86400)
+    bucket_size = max(1, int(downsample_bucket_seconds))
+
+    recent: list[list[int]] = []
+    buckets: dict[int, list[int]] = {}
+    for pt in points:
+        ts = int(pt[0])
+        if ts < cutoff:
+            continue
+        if ts >= ds_cutoff:
+            recent.append(pt)
+        else:
+            b = ts // bucket_size
+            prev = buckets.get(b)
+            if prev is None or ts >= int(prev[0]):
+                buckets[b] = pt
+
+    merged = sorted(buckets.values(), key=lambda p: int(p[0])) + sorted(
+        recent, key=lambda p: int(p[0])
+    )
+    return merged
+
+
+def append_history_snapshot(
+    history: dict,
+    items_map: Mapping[str, Mapping],
+    *,
+    trade_zone: str,
+    now: float,
+    retention_days: int = 90,
+    min_step_seconds: float = 1800.0,
+    downsample_after_days: int = 7,
+    downsample_bucket_seconds: int = 21600,
+) -> dict:
+    hist_items: dict[str, list[list[int]]] = {
+        str(k): [list(pt) for pt in v if isinstance(pt, list) and len(pt) >= 2]
+        for k, v in dict(history.get("items") or {}).items()
+        if isinstance(v, list)
+    }
+
+    for item_name, entry in items_map.items():
+        if not isinstance(entry, Mapping):
+            continue
+        try:
+            min_price = int(entry.get("min") or entry.get("market_price") or 0)
+            avg_price = int(entry.get("avg") or min_price)
+            count = int(entry.get("count") or 0)
+            ts = int(round(float(entry.get("ts") or now)))
+        except (TypeError, ValueError):
+            continue
+        if min_price <= 0:
+            continue
+        name = str(item_name).strip()
+        if not name:
+            continue
+
+        series = hist_items.setdefault(name, [])
+        if series:
+            last = series[-1]
+            last_ts = int(last[0])
+            last_min = int(last[1])
+            last_avg = int(last[2]) if len(last) > 2 else last_min
+            if ts == last_ts:
+                continue
+            if ts > last_ts and (ts - last_ts) < min_step_seconds and last_min == min_price and last_avg == avg_price:
+                continue
+        series.append([ts, min_price, avg_price, count])
+
+    for name in list(hist_items.keys()):
+        pruned = _downsample_points(
+            hist_items[name],
+            now=now,
+            retention_days=retention_days,
+            downsample_after_days=downsample_after_days,
+            downsample_bucket_seconds=downsample_bucket_seconds,
+        )
+        if pruned:
+            hist_items[name] = pruned
+        else:
+            del hist_items[name]
+
+    return {
+        "updated_at": round(float(now), 1),
+        "trade_zone": trade_zone,
+        "items": hist_items,
+    }
+
+
+def write_gzip_json(path: Path, payload: Mapping) -> int:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    encoded = json.dumps(payload, separators=(",", ":")).encode("utf-8")
+    compressed = gzip.compress(encoded, compresslevel=9)
+    path.write_bytes(compressed)
+    return len(compressed)
+
+
+def backfill_history_from_git(
+    repo_root: Path,
+    git_ref: str,
+    snapshot_relpath: str,
+    out_path: Path,
+    *,
+    trade_zone: str = "Outpost Zone",
+    retention_days: int = 90,
+) -> dict:
+    proc = subprocess.run(
+        ["git", "-C", str(repo_root), "rev-list", "--reverse", git_ref],
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+    commits = [line.strip() for line in proc.stdout.splitlines() if line.strip()]
+    history: dict = {"trade_zone": trade_zone, "items": {}}
+    last_now = time.time()
+    for commit in commits:
+        blob = subprocess.run(
+            ["git", "-C", str(repo_root), "show", f"{commit}:{snapshot_relpath}"],
+            capture_output=True,
+        )
+        if blob.returncode != 0 or not blob.stdout:
+            continue
+        raw = blob.stdout
+        if raw[:2] == b"\x1f\x8b":
+            raw = gzip.decompress(raw)
+        data = json.loads(raw.decode("utf-8"))
+        if not isinstance(data, dict):
+            continue
+        items_map = data.get("items")
+        if not isinstance(items_map, Mapping):
+            continue
+        snap_ts = float(data.get("updated_at") or last_now)
+        last_now = max(last_now, snap_ts)
+        zone = str(data.get("trade_zone") or trade_zone)
+        history = append_history_snapshot(
+            history,
+            items_map,
+            trade_zone=zone,
+            now=last_now,
+            retention_days=retention_days,
+        )
+    write_gzip_json(out_path, history)
+    return history
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(
         description="Politely batch-poll DFProfiler by category and build a static gzipped price snapshot."
@@ -104,6 +273,16 @@ def main() -> int:
         "--out",
         default="snapshots/outpost-zone.json.gz",
         help="Output .json.gz snapshot path",
+    )
+    parser.add_argument(
+        "--history-out",
+        default="",
+        help="Optional output .json.gz rolling price history path",
+    )
+    parser.add_argument(
+        "--backfill-git-ref",
+        default="",
+        help="If set, backfill rolling history from commits on this git ref (e.g. origin/prices)",
     )
     parser.add_argument(
         "--delay",
@@ -118,6 +297,23 @@ def main() -> int:
         help="Maximum categories to refresh in this run (0 = all)",
     )
     args = parser.parse_args()
+
+    if args.backfill_git_ref:
+        history_out = Path(args.history_out or "snapshots/outpost-zone-history.json.gz")
+        history = backfill_history_from_git(
+            REPO_ROOT,
+            args.backfill_git_ref,
+            args.out.replace("\\", "/"),
+            history_out,
+            trade_zone=args.zone,
+        )
+        total_points = sum(len(v) for v in (history.get("items") or {}).values())
+        print(
+            f"[history] backfilled {history_out} from {args.backfill_git_ref} "
+            f"({len(history.get('items') or {})} items, {total_points} points, "
+            f"{history_out.stat().st_size} bytes)"
+        )
+        return 0
 
     items_path = REPO_ROOT / "df_tracker" / "data" / "df_items.json"
     raw_catalog = json.loads(items_path.read_text(encoding="utf-8"))
@@ -166,20 +362,34 @@ def main() -> int:
         category_ts[cat] = now
         cats_done += 1
 
+    now_final = round(time.time(), 1)
     payload = {
-        "updated_at": round(time.time(), 1),
+        "updated_at": now_final,
         "trade_zone": args.zone,
         "category_ts": category_ts,
         "items": items_map,
     }
-    out_path.parent.mkdir(parents=True, exist_ok=True)
-    encoded = json.dumps(payload, separators=(",", ":")).encode("utf-8")
-    out_path.write_bytes(gzip.compress(encoded, compresslevel=9))
+    size_bytes = write_gzip_json(out_path, payload)
     print(
         f"[snapshot] wrote {out_path} ({len(items_map)} total items, "
         f"{refreshed} refreshed across {cats_done}/{len(targets)} categories, "
-        f"{out_path.stat().st_size} bytes)"
+        f"{size_bytes} bytes)"
     )
+    if args.history_out:
+        history_path = Path(args.history_out)
+        existing_history = load_existing_history(history_path)
+        updated_history = append_history_snapshot(
+            existing_history,
+            items_map,
+            trade_zone=args.zone,
+            now=now_final,
+        )
+        hist_bytes = write_gzip_json(history_path, updated_history)
+        total_points = sum(len(v) for v in (updated_history.get("items") or {}).values())
+        print(
+            f"[history] wrote {history_path} ({len(updated_history.get('items') or {})} items, "
+            f"{total_points} points, {hist_bytes} bytes)"
+        )
     return 0
 
 

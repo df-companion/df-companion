@@ -9,11 +9,14 @@ from typing import Callable, Mapping, Optional
 import urllib.error
 import urllib.request
 
-from df_tracker.core.models import PriceCacheRecord
+from df_tracker.core.models import PriceCacheRecord, PriceHistoryPoint
 from df_tracker.data.database import Database
 
 DEFAULT_SNAPSHOT_URL_TEMPLATE = (
     "https://raw.githubusercontent.com/df-companion/df-companion/prices/snapshots/{zone_slug}.json.gz"
+)
+DEFAULT_HISTORY_URL_TEMPLATE = (
+    "https://raw.githubusercontent.com/df-companion/df-companion/prices/snapshots/{zone_slug}-history.json.gz"
 )
 
 
@@ -85,17 +88,67 @@ def _default_fetch(
         return int(exc.code), b"", None
 
 
+def parse_history_bytes(
+    raw_bytes: bytes,
+    *,
+    fallback_zone: str = "Outpost Zone",
+) -> list[PriceHistoryPoint]:
+    if raw_bytes[:2] == b"\x1f\x8b":
+        raw_bytes = gzip.decompress(raw_bytes)
+    payload = json.loads(raw_bytes.decode("utf-8"))
+    if not isinstance(payload, Mapping):
+        return []
+
+    trade_zone = str(payload.get("trade_zone") or fallback_zone).strip() or fallback_zone
+    items = payload.get("items")
+    if not isinstance(items, Mapping):
+        return []
+
+    points: list[PriceHistoryPoint] = []
+    for item_name, series in items.items():
+        if not isinstance(series, list):
+            continue
+        name = str(item_name).strip()
+        if not name:
+            continue
+        for entry in series:
+            if not isinstance(entry, list) or len(entry) < 2:
+                continue
+            try:
+                ts = float(entry[0])
+                min_price = int(entry[1])
+                avg_price = int(entry[2]) if len(entry) > 2 and entry[2] is not None else min_price
+                sample_count = int(entry[3]) if len(entry) > 3 and entry[3] is not None else 0
+            except (TypeError, ValueError):
+                continue
+            if min_price <= 0:
+                continue
+            points.append(
+                PriceHistoryPoint(
+                    item_name=name,
+                    trade_zone=trade_zone,
+                    timestamp=ts,
+                    min_price=min_price,
+                    avg_price=avg_price,
+                    sample_count=sample_count,
+                )
+            )
+    return points
+
+
 class PriceSnapshotClient:
     def __init__(
         self,
         db: Database,
         *,
         url_template: str = DEFAULT_SNAPSHOT_URL_TEMPLATE,
+        history_url_template: str = DEFAULT_HISTORY_URL_TEMPLATE,
         fetch_fn: Optional[Callable[..., tuple[int, bytes, Optional[str]]]] = None,
         clock: Callable[[], float] = time.time,
     ) -> None:
         self._db = db
         self._url_template = str(url_template or "").strip()
+        self._history_url_template = str(history_url_template or "").strip()
         self._fetch = fetch_fn or _default_fetch
         self._clock = clock
 
@@ -129,6 +182,34 @@ class PriceSnapshotClient:
             self._db.set_setting(etag_key, str(new_etag), timestamp=self._clock())
         return count
 
+    def sync_history(self, trade_zone: str = "Outpost Zone", *, force: bool = False) -> int:
+        if not self._history_url_template:
+            return 0
+        slug = zone_to_slug(trade_zone)
+        url = self._history_url_template.format(zone_slug=slug)
+        etag_key = f"price_history_etag_{slug}"
+        saved_etag = None if force else self._db.get_setting(etag_key, None)
+
+        try:
+            status, body, new_etag = self._fetch(
+                url, etag=str(saved_etag) if saved_etag else None
+            )
+        except Exception:
+            return 0
+
+        if status == 304 or status != 200 or not body:
+            return 0
+
+        try:
+            points = parse_history_bytes(body, fallback_zone=trade_zone)
+        except Exception:
+            return 0
+
+        count = self._db.bulk_insert_price_history(points)
+        if new_etag:
+            self._db.set_setting(etag_key, str(new_etag), timestamp=self._clock())
+        return count
+
 
 class BackgroundSnapshotSync:
     """Fetches static CDN price snapshots on startup and every interval_seconds."""
@@ -140,6 +221,7 @@ class BackgroundSnapshotSync:
         trade_zone_provider: Callable[[], str],
         on_updated: Callable[[], None],
         url_template: str = DEFAULT_SNAPSHOT_URL_TEMPLATE,
+        history_url_template: str = DEFAULT_HISTORY_URL_TEMPLATE,
         interval_seconds: float = 1800.0,
         fetch_fn: Optional[Callable[..., tuple[int, bytes, Optional[str]]]] = None,
     ) -> None:
@@ -147,6 +229,7 @@ class BackgroundSnapshotSync:
         self._zone_provider = trade_zone_provider
         self._on_updated = on_updated
         self._url_template = url_template
+        self._history_url_template = history_url_template
         self._interval = max(60.0, float(interval_seconds))
         self._fetch = fetch_fn
         self._stop_event = threading.Event()
@@ -181,6 +264,7 @@ class BackgroundSnapshotSync:
             client = PriceSnapshotClient(
                 db,
                 url_template=self._url_template,
+                history_url_template=self._history_url_template,
                 fetch_fn=self._fetch,
             )
             while not self._stop_event.is_set():
@@ -188,8 +272,10 @@ class BackgroundSnapshotSync:
                 self._force_next = False
                 self._wake_event.clear()
                 try:
-                    updated = client.sync_zone(self._zone_provider(), force=force)
-                    if (updated > 0 or force) and not self._stop_event.is_set():
+                    zone = self._zone_provider()
+                    updated = client.sync_zone(zone, force=force)
+                    hist_updated = client.sync_history(zone, force=force)
+                    if (updated > 0 or hist_updated > 0 or force) and not self._stop_event.is_set():
                         self._on_updated()
                 except Exception:
                     pass

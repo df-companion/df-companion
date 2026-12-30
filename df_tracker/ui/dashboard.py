@@ -55,6 +55,7 @@ from df_tracker.capture.win32_window import WindowInfo, virtual_key_code
 from df_tracker.core.models import (
     LootEventRecord,
     LootKind,
+    PriceHistoryPoint,
     SampleRecord,
     SessionRecord,
     SessionSnapshot,
@@ -80,6 +81,7 @@ from df_tracker.ui.charts import (
     FlameChartWidget,
     PerfTimelineChart,
     PerformanceChartWidget,
+    PriceHistoryChartWidget,
     format_rate_compact,
 )
 from df_tracker.ui.hotkeys import (
@@ -114,6 +116,7 @@ from df_tracker.ui.tray import create_app_icon
 DASHBOARD_TAB_NAMES: tuple[str, ...] = (
     "Live Run",
     "Loot Log",
+    "Market",
     "Timers",
     "History",
     "Performance",
@@ -507,12 +510,14 @@ class LootImageLightboxDialog(QDialog):
         entry: ValuatedLootItem,
         *,
         on_fix: Optional[Callable[[], None]] = None,
+        on_chart: Optional[Callable[[], None]] = None,
         parent: Optional[QWidget] = None,
     ) -> None:
         super().__init__(parent)
         self.setWindowTitle(f"Loot Screenshot — {entry.item_name}")
         self.setMinimumWidth(520)
         self._on_fix = on_fix
+        self._on_chart = on_chart
 
         layout = QVBoxLayout(self)
         layout.setSpacing(10)
@@ -558,6 +563,10 @@ class LootImageLightboxDialog(QDialog):
 
         btn_row = QHBoxLayout()
         btn_row.addStretch(1)
+        if entry.kind != LootKind.CASH.value and self._on_chart is not None:
+            chart_btn = QPushButton("Price History", self)
+            chart_btn.clicked.connect(self._handle_chart)
+            btn_row.addWidget(chart_btn)
         if entry.kind != LootKind.CASH.value and self._on_fix is not None:
             fix_btn = QPushButton("Fix / Correct Item", self)
             fix_btn.clicked.connect(self._handle_fix)
@@ -566,6 +575,11 @@ class LootImageLightboxDialog(QDialog):
         close_btn.clicked.connect(self.accept)
         btn_row.addWidget(close_btn)
         layout.addLayout(btn_row)
+
+    def _handle_chart(self) -> None:
+        self.accept()
+        if self._on_chart is not None:
+            self._on_chart()
 
     def _handle_fix(self) -> None:
         self.accept()
@@ -583,6 +597,7 @@ class DashboardWindow(QMainWindow):
 
     loot_correction_requested = Signal(int, str, int, bool)
     refresh_market_prices_requested = Signal()
+    market_item_selected = Signal(str, str)
     manual_loot_snapshot_requested = Signal()
     loot_pass_requested = Signal()
     loot_fail_requested = Signal()
@@ -667,6 +682,11 @@ class DashboardWindow(QMainWindow):
         self._wheel_guard = _WheelGuardFilter(self)
         self._is_paused = False
         self._loading_settings = False
+        self._market_items: list[tuple[str, int, str]] = []
+        self._market_filtered_items: list[tuple[str, int, str]] = []
+        self._market_selected_item: str = ""
+        self._market_range_key: str = "all"
+        self._market_populating: bool = False
 
         self.setWindowTitle("DF Tracker — Dead Frontier 1 Companion")
         self.setWindowIcon(icon if icon is not None and not icon.isNull() else create_app_icon())
@@ -711,11 +731,12 @@ class DashboardWindow(QMainWindow):
         self.tabs = QTabWidget(central)
         self.tabs.addTab(self._build_live_run_tab(), DASHBOARD_TAB_NAMES[0])
         self.tabs.addTab(self._build_loot_log_tab(), DASHBOARD_TAB_NAMES[1])
-        self.tabs.addTab(self._build_timers_tab(), DASHBOARD_TAB_NAMES[2])
-        self.tabs.addTab(self._build_history_tab(), DASHBOARD_TAB_NAMES[3])
-        self.tabs.addTab(self._build_performance_tab(), DASHBOARD_TAB_NAMES[4])
-        self.tabs.addTab(self._build_calibrate_tab(), DASHBOARD_TAB_NAMES[5])
-        self.tabs.addTab(self._build_settings_tab(), DASHBOARD_TAB_NAMES[6])
+        self.tabs.addTab(self._build_market_tab(), DASHBOARD_TAB_NAMES[2])
+        self.tabs.addTab(self._build_timers_tab(), DASHBOARD_TAB_NAMES[3])
+        self.tabs.addTab(self._build_history_tab(), DASHBOARD_TAB_NAMES[4])
+        self.tabs.addTab(self._build_performance_tab(), DASHBOARD_TAB_NAMES[5])
+        self.tabs.addTab(self._build_calibrate_tab(), DASHBOARD_TAB_NAMES[6])
+        self.tabs.addTab(self._build_settings_tab(), DASHBOARD_TAB_NAMES[7])
         self.tabs.currentChanged.connect(self._on_tab_changed)
 
         root.addWidget(self.tabs, stretch=1)
@@ -937,7 +958,7 @@ class DashboardWindow(QMainWindow):
         self.loot_table.setColumnWidth(4, 96)
         self.loot_table.setColumnWidth(5, 110)
         self.loot_table.setColumnWidth(6, 86)
-        self.loot_table.setColumnWidth(7, 74)
+        self.loot_table.setColumnWidth(7, 122)
         self.loot_table.cellDoubleClicked.connect(self._on_loot_row_activated)
         self.loot_view_stack.addWidget(self.loot_table)
 
@@ -1016,6 +1037,276 @@ class DashboardWindow(QMainWindow):
                 )
                 return True
         return False
+
+    def _build_market_tab(self) -> QWidget:
+        page = QWidget(self)
+        root = QVBoxLayout(page)
+        root.setContentsMargins(10, 10, 10, 10)
+        root.setSpacing(8)
+
+        splitter = QSplitter(Qt.Orientation.Horizontal, page)
+
+        left_pane = QWidget(splitter)
+        left_layout = QVBoxLayout(left_pane)
+        left_layout.setContentsMargins(0, 0, 6, 0)
+        left_layout.setSpacing(6)
+
+        self.market_search_input = QLineEdit(left_pane)
+        self.market_search_input.setPlaceholderText("Search items...")
+        self.market_search_input.textChanged.connect(self._filter_market_items)
+        left_layout.addWidget(self.market_search_input)
+
+        self.market_category_combo = QComboBox(left_pane)
+        self.market_category_combo.addItem("All Categories", "")
+        self.market_category_combo.installEventFilter(self._wheel_guard)
+        self.market_category_combo.currentIndexChanged.connect(
+            self._filter_market_items
+        )
+        left_layout.addWidget(self.market_category_combo)
+
+        self.market_items_table = QTableWidget(0, 2, left_pane)
+        self.market_items_table.setHorizontalHeaderLabels(["Item", "Min ($)"])
+        self.market_items_table.setAlternatingRowColors(True)
+        self.market_items_table.setSelectionBehavior(
+            QAbstractItemView.SelectionBehavior.SelectRows
+        )
+        self.market_items_table.setSelectionMode(
+            QAbstractItemView.SelectionMode.SingleSelection
+        )
+        self.market_items_table.setEditTriggers(
+            QAbstractItemView.EditTrigger.NoEditTriggers
+        )
+        self.market_items_table.verticalHeader().setVisible(False)
+        self.market_items_table.horizontalHeader().setSectionResizeMode(
+            0, QHeaderView.ResizeMode.Stretch
+        )
+        self.market_items_table.setColumnWidth(1, 92)
+        self.market_items_table.itemSelectionChanged.connect(
+            self._on_market_table_selection_changed
+        )
+        left_layout.addWidget(self.market_items_table, stretch=1)
+
+        right_pane = QWidget(splitter)
+        right_layout = QVBoxLayout(right_pane)
+        right_layout.setContentsMargins(6, 0, 0, 0)
+        right_layout.setSpacing(8)
+
+        header = QFrame(right_pane)
+        header.setProperty("card", True)
+        header_layout = QHBoxLayout(header)
+        header_layout.setContentsMargins(10, 8, 10, 8)
+        header_layout.setSpacing(8)
+
+        self.market_item_title_label = QLabel("Select an item", header)
+        self.market_item_title_label.setProperty("role", "header")
+        header_layout.addWidget(self.market_item_title_label)
+
+        self.market_category_badge = QLabel("", header)
+        self.market_category_badge.setProperty("role", "muted")
+        header_layout.addWidget(self.market_category_badge)
+
+        header_layout.addStretch(1)
+
+        self.market_range_buttons: dict[str, QPushButton] = {}
+        for key, label in (("24h", "24h"), ("7d", "7d"), ("30d", "30d"), ("all", "All")):
+            btn = QPushButton(label, header)
+            btn.setCheckable(True)
+            btn.setChecked(key == "all")
+            btn.setFixedWidth(48)
+            btn.clicked.connect(
+                lambda _checked=False, rk=key: self._set_market_range(rk)
+            )
+            self.market_range_buttons[key] = btn
+            header_layout.addWidget(btn)
+
+        self.market_refresh_button = QPushButton("Refresh Prices", header)
+        self.market_refresh_button.clicked.connect(
+            self.refresh_market_prices_requested.emit
+        )
+        header_layout.addWidget(self.market_refresh_button)
+        right_layout.addWidget(header)
+
+        kpi_row = QHBoxLayout()
+        kpi_row.setSpacing(8)
+        self.market_kpi_labels: dict[str, QLabel] = {}
+        for key, title in (
+            ("min", "Current Min"),
+            ("avg", "Current Avg"),
+            ("scrap", "Scrap Value"),
+            ("change", "Period Change"),
+        ):
+            card = QFrame(right_pane)
+            card.setProperty("card", True)
+            card_layout = QVBoxLayout(card)
+            card_layout.setContentsMargins(10, 6, 10, 6)
+            card_layout.setSpacing(2)
+            t_lbl = QLabel(title, card)
+            t_lbl.setProperty("role", "muted")
+            v_lbl = QLabel("--", card)
+            v_lbl.setStyleSheet("font-size: 16px; font-weight: 700;")
+            card_layout.addWidget(t_lbl)
+            card_layout.addWidget(v_lbl)
+            self.market_kpi_labels[key] = v_lbl
+            kpi_row.addWidget(card, stretch=1)
+        right_layout.addLayout(kpi_row)
+
+        self.price_history_chart = PriceHistoryChartWidget(
+            theme=self._theme,
+            parent=right_pane,
+        )
+        right_layout.addWidget(self.price_history_chart, stretch=1)
+
+        self.market_status_label = QLabel(
+            "Price history: 0 items · 0 snapshots",
+            right_pane,
+        )
+        self.market_status_label.setProperty("role", "muted")
+        right_layout.addWidget(self.market_status_label)
+
+        splitter.addWidget(left_pane)
+        splitter.addWidget(right_pane)
+        splitter.setStretchFactor(0, 1)
+        splitter.setStretchFactor(1, 3)
+        splitter.setSizes([280, 760])
+
+        root.addWidget(splitter, stretch=1)
+        return page
+
+    def set_market_items(
+        self,
+        items: Sequence[tuple[str, int, str]],
+        *,
+        distinct_history_items: int = 0,
+        total_points: int = 0,
+    ) -> None:
+        self._market_items = list(items)
+        categories = sorted({cat for _name, _min, cat in self._market_items if cat})
+        current_cat = self.market_category_combo.currentData() or ""
+        self._market_populating = True
+        try:
+            self.market_category_combo.clear()
+            self.market_category_combo.addItem("All Categories", "")
+            for cat in categories:
+                label = cat.replace("_", " ").title()
+                self.market_category_combo.addItem(label, cat)
+            restore_idx = self.market_category_combo.findData(current_cat)
+            self.market_category_combo.setCurrentIndex(max(0, restore_idx))
+        finally:
+            self._market_populating = False
+
+        _set_if_changed(
+            self.market_status_label,
+            f"Price history: {distinct_history_items:,} items  ·  {total_points:,} snapshots",
+        )
+        self._filter_market_items()
+
+    def _filter_market_items(self) -> None:
+        if self._market_populating:
+            return
+        query = self.market_search_input.text().strip().lower()
+        selected_cat = str(self.market_category_combo.currentData() or "").strip()
+        filtered = [
+            row
+            for row in self._market_items
+            if (not query or query in row[0].lower())
+            and (not selected_cat or row[2] == selected_cat)
+        ]
+        self._market_filtered_items = filtered
+
+        self._market_populating = True
+        try:
+            self.market_items_table.setRowCount(len(filtered))
+            selected_row = -1
+            for idx, (name, min_price, _cat) in enumerate(filtered):
+                name_item = QTableWidgetItem(name)
+                price_item = QTableWidgetItem(f"${min_price:,}" if min_price > 0 else "--")
+                price_item.setTextAlignment(
+                    Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter
+                )
+                self.market_items_table.setItem(idx, 0, name_item)
+                self.market_items_table.setItem(idx, 1, price_item)
+                if name.lower() == self._market_selected_item.lower():
+                    selected_row = idx
+            if selected_row >= 0:
+                self.market_items_table.selectRow(selected_row)
+        finally:
+            self._market_populating = False
+
+    def _on_market_table_selection_changed(self) -> None:
+        if self._market_populating:
+            return
+        row = self.market_items_table.currentRow()
+        if row < 0 or row >= len(self._market_filtered_items):
+            return
+        item_name = self._market_filtered_items[row][0]
+        self._market_selected_item = item_name
+        self.market_item_selected.emit(item_name, self._market_range_key)
+
+    def _set_market_range(self, range_key: str) -> None:
+        self._market_range_key = range_key
+        for key, btn in self.market_range_buttons.items():
+            btn.setChecked(key == range_key)
+        if self._market_selected_item:
+            self.market_item_selected.emit(self._market_selected_item, self._market_range_key)
+
+    def open_market_item(self, item_name: str) -> None:
+        cleaned = str(item_name or "").strip()
+        if not cleaned:
+            return
+        self.tabs.setCurrentIndex(DASHBOARD_TAB_NAMES.index("Market"))
+        self._market_selected_item = cleaned
+        if self.market_search_input.text().strip():
+            self.market_search_input.clear()
+        if self.market_category_combo.currentIndex() != 0:
+            self.market_category_combo.setCurrentIndex(0)
+        self._filter_market_items()
+        self.market_item_selected.emit(cleaned, self._market_range_key)
+
+    def update_market_price_history(
+        self,
+        item_name: str,
+        points: Sequence[PriceHistoryPoint],
+        *,
+        scrap_value: int = 0,
+        category: str = "",
+        range_key: str = "all",
+    ) -> None:
+        range_labels = {"24h": "24h", "7d": "7d", "30d": "30d", "all": "All"}
+        r_label = range_labels.get(range_key, "All")
+        _set_if_changed(self.market_item_title_label, item_name or "Select an item")
+        cat_text = category.replace("_", " ").upper() if category else ""
+        _set_if_changed(self.market_category_badge, cat_text)
+
+        if points:
+            latest = points[-1]
+            first = points[0]
+            _set_if_changed(self.market_kpi_labels["min"], f"${latest.min_price:,}")
+            avg_txt = (
+                f"${latest.avg_price:,}"
+                if latest.avg_price is not None and latest.avg_price > 0
+                else "--"
+            )
+            _set_if_changed(self.market_kpi_labels["avg"], avg_txt)
+            if first.min_price > 0 and len(points) >= 2:
+                pct = ((latest.min_price - first.min_price) / first.min_price) * 100.0
+                _set_if_changed(self.market_kpi_labels["change"], f"{pct:+.1f}%")
+            else:
+                _set_if_changed(self.market_kpi_labels["change"], "--")
+        else:
+            _set_if_changed(self.market_kpi_labels["min"], "--")
+            _set_if_changed(self.market_kpi_labels["avg"], "--")
+            _set_if_changed(self.market_kpi_labels["change"], "--")
+
+        _set_if_changed(
+            self.market_kpi_labels["scrap"],
+            f"${scrap_value:,}" if scrap_value > 0 else "--",
+        )
+        self.price_history_chart.set_data(
+            item_name,
+            points,
+            scrap_value=scrap_value,
+            range_label=r_label,
+        )
 
     def _build_timers_tab(self) -> QWidget:
         page = QWidget(self)
@@ -1831,6 +2122,7 @@ class DashboardWindow(QMainWindow):
         self.history_chart.set_theme(self._theme)
         self.perf_timeline_chart.set_theme(self._theme)
         self.perf_flame_chart.set_theme(self._theme)
+        self.price_history_chart.set_theme(self._theme)
         self.calibrator.set_theme(self._theme)
         self.theme_description_label.setText(self._theme.description)
 
@@ -2126,20 +2418,45 @@ class DashboardWindow(QMainWindow):
 
         existing_fix = self.loot_table.cellWidget(row_idx, 7)
         if not is_cash:
-            if isinstance(existing_fix, QPushButton):
+            if isinstance(existing_fix, QWidget) and existing_fix.property("_loot_action_box"):
                 existing_fix.setProperty("entry_index", entry_idx)
+                for btn in existing_fix.findChildren(QPushButton):
+                    btn.setProperty("entry_index", entry_idx)
+                    btn.setProperty("item_name", entry.item_name)
             else:
-                fix_btn = QPushButton("Fix", self.loot_table)
+                box = QWidget(self.loot_table)
+                box.setProperty("_loot_action_box", True)
+                box.setProperty("entry_index", entry_idx)
+                box_layout = QHBoxLayout(box)
+                box_layout.setContentsMargins(2, 1, 2, 1)
+                box_layout.setSpacing(4)
+                chart_btn = QPushButton("Chart", box)
+                chart_btn.setProperty("entry_index", entry_idx)
+                chart_btn.setProperty("item_name", entry.item_name)
+                chart_btn.setStyleSheet("padding: 1px 6px; font-size: 11px;")
+                chart_btn.clicked.connect(self._on_loot_chart_clicked)
+                fix_btn = QPushButton("Fix", box)
                 fix_btn.setProperty("entry_index", entry_idx)
+                fix_btn.setStyleSheet("padding: 1px 6px; font-size: 11px;")
                 fix_btn.clicked.connect(self._on_loot_fix_clicked)
-                self.loot_table.setCellWidget(row_idx, 7, fix_btn)
+                box_layout.addWidget(chart_btn)
+                box_layout.addWidget(fix_btn)
+                self.loot_table.setCellWidget(row_idx, 7, box)
         else:
             if existing_fix is not None:
                 self.loot_table.removeCellWidget(row_idx, 7)
             self._set_loot_cell(row_idx, 7, "—", align=Qt.AlignmentFlag.AlignCenter)
 
+    def _on_loot_chart_clicked(self) -> None:
+        sender = self.sender()
+        if sender is None:
+            return
+        name = str(sender.property("item_name") or "").strip()
+        if name:
+            self.open_market_item(name)
+
     def highlight_overlay_settings(self) -> None:
-        self.tabs.setCurrentIndex(6)
+        self.tabs.setCurrentIndex(DASHBOARD_TAB_NAMES.index("Settings"))
         self.settings_scroll.ensureWidgetVisible(self.overlay_group, 0, 40)
         accent = self._theme.accent_boost
         self.overlay_group.setStyleSheet(
@@ -2167,6 +2484,11 @@ class DashboardWindow(QMainWindow):
             entry,
             on_fix=(
                 (lambda i=entry_idx: self.open_loot_correction_dialog(i))
+                if entry.kind != LootKind.CASH.value
+                else None
+            ),
+            on_chart=(
+                (lambda name=entry.item_name: self.open_market_item(name))
                 if entry.kind != LootKind.CASH.value
                 else None
             ),

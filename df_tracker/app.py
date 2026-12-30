@@ -467,6 +467,7 @@ class DFTrackerApp(QObject):
 
         d.loot_correction_requested.connect(self.apply_loot_correction)
         d.refresh_market_prices_requested.connect(self.refresh_market_prices)
+        d.market_item_selected.connect(self._on_market_item_selected)
         d.manual_loot_snapshot_requested.connect(self.trigger_manual_loot_snapshot)
         d.loot_pass_requested.connect(self.mark_last_loot_pass)
         d.loot_fail_requested.connect(self.mark_last_loot_fail)
@@ -701,6 +702,65 @@ class DFTrackerApp(QObject):
         zone = str(self._settings.get("trade_zone") or "Outpost Zone")
         count, last_updated = self.db.get_price_cache_summary(zone)
         self.dashboard.set_snapshot_status(count, last_updated, zone, syncing=False)
+        self._refresh_market_browser()
+
+    def _refresh_market_browser(self) -> None:
+        zone = str(self._settings.get("trade_zone") or "Outpost Zone")
+        cached = self.db.list_price_cache(zone)
+        min_by_name = {
+            rec.item_name.lower(): (
+                rec.item_name,
+                int(rec.min_price if rec.min_price is not None else rec.market_price),
+            )
+            for rec in cached
+        }
+        history_items = self.db.list_price_history_items(zone)
+        names_seen: dict[str, str] = {k: v[0] for k, v in min_by_name.items()}
+        for hname in history_items:
+            names_seen.setdefault(hname.lower(), hname)
+
+        rows: list[tuple[str, int, str]] = []
+        for low_key, display_name in names_seen.items():
+            min_price = min_by_name.get(low_key, (display_name, 0))[1]
+            match = self.catalog.match(display_name)
+            cat = match.item.category if match is not None else ""
+            rows.append((display_name, min_price, cat))
+        rows.sort(key=lambda r: r[0].lower())
+
+        distinct_items, total_points = self.db.get_price_history_summary(zone)
+        self.dashboard.set_market_items(
+            rows,
+            distinct_history_items=distinct_items,
+            total_points=total_points,
+        )
+        selected = getattr(self.dashboard, "_market_selected_item", "")
+        if selected:
+            self._on_market_item_selected(
+                selected,
+                getattr(self.dashboard, "_market_range_key", "all"),
+            )
+
+    def _on_market_item_selected(self, item_name: str, range_key: str) -> None:
+        zone = str(self._settings.get("trade_zone") or "Outpost Zone")
+        now = self._clock()
+        range_windows = {
+            "24h": 86400.0,
+            "7d": 7 * 86400.0,
+            "30d": 30 * 86400.0,
+        }
+        window = range_windows.get(range_key)
+        since = (now - window) if window is not None else None
+        points = self.db.get_price_history(item_name, trade_zone=zone, since=since)
+        match = self.catalog.match(item_name)
+        scrap_value = match.item.scrap_value if match is not None else 0
+        category = match.item.category if match is not None else ""
+        self.dashboard.update_market_price_history(
+            item_name,
+            points,
+            scrap_value=scrap_value,
+            category=category,
+            range_key=range_key,
+        )
 
     def sync_price_snapshot_now(self) -> None:
         zone = str(self._settings.get("trade_zone") or "Outpost Zone")

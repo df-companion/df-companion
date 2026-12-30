@@ -40,7 +40,7 @@ def test_dashboard_has_six_tabs_and_updates_live_loot_timers_history_calibrate_a
     dash = DashboardWindow()
     try:
         dash.resize(1120, 760)
-        assert dash.tabs.count() == 7
+        assert dash.tabs.count() == 8
         tab_titles = [dash.tabs.tabText(i) for i in range(dash.tabs.count())]
         assert tuple(tab_titles) == DASHBOARD_TAB_NAMES
 
@@ -487,7 +487,7 @@ def test_run_py_smoke_test_exits_zero_with_summary() -> None:
     )
     assert proc.returncode == 0, proc.stderr
     assert "SMOKE TEST PASSED" in proc.stdout
-    assert "tabs=7" in proc.stdout
+    assert "tabs=8" in proc.stdout
     assert "themes=4" in proc.stdout
 
 

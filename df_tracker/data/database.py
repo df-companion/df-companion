@@ -12,6 +12,7 @@ from df_tracker.core.models import (
     LootEventRecord,
     OcrAliasRecord,
     PriceCacheRecord,
+    PriceHistoryPoint,
     SampleRecord,
     SessionRecord,
     TimerRecord,
@@ -93,6 +94,19 @@ CREATE TABLE IF NOT EXISTS price_cache (
     updated_at REAL NOT NULL,
     PRIMARY KEY (item_name, trade_zone)
 );
+
+CREATE TABLE IF NOT EXISTS price_history (
+    item_name TEXT NOT NULL,
+    trade_zone TEXT NOT NULL DEFAULT 'Outpost Zone',
+    timestamp REAL NOT NULL,
+    min_price INTEGER NOT NULL,
+    avg_price INTEGER,
+    sample_count INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (item_name, trade_zone, timestamp)
+);
+
+CREATE INDEX IF NOT EXISTS idx_price_history_zone_item_ts
+    ON price_history (trade_zone, item_name, timestamp);
 
 CREATE TABLE IF NOT EXISTS ocr_aliases (
     raw_text TEXT PRIMARY KEY,
@@ -578,6 +592,7 @@ class Database:
         )
 
     def bulk_upsert_price_cache(self, entries: Iterable[PriceCacheRecord]) -> int:
+        entry_list = list(entries)
         rows = [
             (
                 entry.item_name,
@@ -588,10 +603,22 @@ class Database:
                 entry.sample_count,
                 entry.updated_at,
             )
-            for entry in entries
+            for entry in entry_list
         ]
         if not rows:
             return 0
+        history_rows = [
+            (
+                entry.item_name,
+                entry.trade_zone,
+                float(entry.updated_at),
+                int(entry.min_price if entry.min_price is not None else entry.market_price),
+                int(entry.avg_price) if entry.avg_price is not None else None,
+                int(entry.sample_count),
+            )
+            for entry in entry_list
+            if int(entry.min_price if entry.min_price is not None else entry.market_price) > 0
+        ]
         with self._conn:
             self._conn.executemany(
                 """
@@ -608,9 +635,20 @@ class Database:
                 """,
                 rows,
             )
+            if history_rows:
+                self._conn.executemany(
+                    """
+                    INSERT OR REPLACE INTO price_history (
+                        item_name, trade_zone, timestamp, min_price,
+                        avg_price, sample_count
+                    ) VALUES (?, ?, ?, ?, ?, ?)
+                    """,
+                    history_rows,
+                )
         return len(rows)
 
     def upsert_price_cache(self, entry: PriceCacheRecord) -> PriceCacheRecord:
+        min_val = int(entry.min_price if entry.min_price is not None else entry.market_price)
         with self._conn:
             self._conn.execute(
                 """
@@ -635,6 +673,23 @@ class Database:
                     entry.updated_at,
                 ),
             )
+            if min_val > 0:
+                self._conn.execute(
+                    """
+                    INSERT OR REPLACE INTO price_history (
+                        item_name, trade_zone, timestamp, min_price,
+                        avg_price, sample_count
+                    ) VALUES (?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        entry.item_name,
+                        entry.trade_zone,
+                        float(entry.updated_at),
+                        min_val,
+                        int(entry.avg_price) if entry.avg_price is not None else None,
+                        int(entry.sample_count),
+                    ),
+                )
         return entry
 
     def get_price_cache(
@@ -689,6 +744,115 @@ class Database:
                 (item_name, trade_zone),
             )
             return cursor.rowcount > 0
+
+    @staticmethod
+    def _row_to_price_history(row: sqlite3.Row) -> PriceHistoryPoint:
+        return PriceHistoryPoint(
+            item_name=row["item_name"],
+            trade_zone=row["trade_zone"],
+            timestamp=float(row["timestamp"]),
+            min_price=int(row["min_price"]),
+            avg_price=int(row["avg_price"]) if row["avg_price"] is not None else None,
+            sample_count=int(row["sample_count"] or 0),
+        )
+
+    def record_price_history(self, point: PriceHistoryPoint) -> None:
+        if int(point.min_price) <= 0:
+            return
+        with self._conn:
+            self._conn.execute(
+                """
+                INSERT OR REPLACE INTO price_history (
+                    item_name, trade_zone, timestamp, min_price,
+                    avg_price, sample_count
+                ) VALUES (?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    point.item_name,
+                    point.trade_zone,
+                    float(point.timestamp),
+                    int(point.min_price),
+                    int(point.avg_price) if point.avg_price is not None else None,
+                    int(point.sample_count),
+                ),
+            )
+
+    def bulk_insert_price_history(self, points: Iterable[PriceHistoryPoint]) -> int:
+        rows = [
+            (
+                point.item_name,
+                point.trade_zone,
+                float(point.timestamp),
+                int(point.min_price),
+                int(point.avg_price) if point.avg_price is not None else None,
+                int(point.sample_count),
+            )
+            for point in points
+            if int(point.min_price) > 0
+        ]
+        if not rows:
+            return 0
+        with self._conn:
+            self._conn.executemany(
+                """
+                INSERT OR REPLACE INTO price_history (
+                    item_name, trade_zone, timestamp, min_price,
+                    avg_price, sample_count
+                ) VALUES (?, ?, ?, ?, ?, ?)
+                """,
+                rows,
+            )
+        return len(rows)
+
+    def get_price_history(
+        self,
+        item_name: str,
+        trade_zone: str = "Outpost Zone",
+        *,
+        since: Optional[float] = None,
+        limit: Optional[int] = None,
+    ) -> list[PriceHistoryPoint]:
+        def _query(case_insensitive: bool) -> list[sqlite3.Row]:
+            cond = "LOWER(item_name) = LOWER(?)" if case_insensitive else "item_name = ?"
+            sql = f"SELECT * FROM price_history WHERE {cond} AND trade_zone = ?"
+            params: list[object] = [item_name, trade_zone]
+            if since is not None:
+                sql += " AND timestamp >= ?"
+                params.append(float(since))
+            sql += " ORDER BY timestamp ASC"
+            if limit is not None and limit > 0:
+                sql += " LIMIT ?"
+                params.append(int(limit))
+            return self._conn.execute(sql, params).fetchall()
+
+        rows = _query(False)
+        if not rows:
+            rows = _query(True)
+        return [self._row_to_price_history(row) for row in rows]
+
+    def list_price_history_items(self, trade_zone: str = "Outpost Zone") -> list[str]:
+        rows = self._conn.execute(
+            "SELECT DISTINCT item_name FROM price_history WHERE trade_zone = ? ORDER BY item_name ASC",
+            (trade_zone,),
+        ).fetchall()
+        return [str(row["item_name"]) for row in rows]
+
+    def get_price_history_summary(
+        self, trade_zone: Optional[str] = None
+    ) -> tuple[int, int]:
+        zone = str(trade_zone or "").strip()
+        if zone:
+            row = self._conn.execute(
+                "SELECT COUNT(DISTINCT item_name), COUNT(*) FROM price_history WHERE trade_zone = ?",
+                (zone,),
+            ).fetchone()
+        else:
+            row = self._conn.execute(
+                "SELECT COUNT(DISTINCT item_name), COUNT(*) FROM price_history"
+            ).fetchone()
+        if row is None:
+            return 0, 0
+        return int(row[0] or 0), int(row[1] or 0)
 
     @staticmethod
     def _row_to_ocr_alias(row: sqlite3.Row) -> OcrAliasRecord:

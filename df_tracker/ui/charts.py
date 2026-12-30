@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from collections import deque
 from dataclasses import dataclass
+from datetime import datetime
 import math
 from typing import Deque, Optional, Sequence, Union
 
@@ -21,7 +22,7 @@ from PySide6.QtGui import (
 )
 from PySide6.QtWidgets import QSizePolicy, QWidget
 
-from df_tracker.core.models import SampleRecord
+from df_tracker.core.models import PriceHistoryPoint, SampleRecord
 from df_tracker.core.perf_monitor import PerfSample, SpikeEvent, VERDICT_APP_SPIKE
 from df_tracker.core.tracer import SpanRecord
 from df_tracker.ui.themes import (
@@ -1066,3 +1067,369 @@ class FlameChartWidget(QWidget):
             painter.drawRoundedRect(tip_rect, 3.0, 3.0)
             painter.setPen(QColor(self._theme.text_primary))
             painter.drawText(tip_rect, Qt.AlignmentFlag.AlignCenter, tip)
+
+
+def _format_price_axis(value: float) -> str:
+    return format_rate_compact(value, prefix="$")
+
+
+class PriceHistoryChartWidget(QWidget):
+    def __init__(
+        self,
+        *,
+        theme: Union[str, ThemePalette] = DEFAULT_THEME_ID,
+        parent: Optional[QWidget] = None,
+    ) -> None:
+        super().__init__(parent)
+        self._theme: ThemePalette = get_theme(theme)
+        self._item_name: str = ""
+        self._range_label: str = "All"
+        self._points: list[PriceHistoryPoint] = []
+        self._scrap_value: int = 0
+        self._hovered_index: Optional[int] = None
+        self._title_font = QFont("Segoe UI", 9, QFont.Weight.Bold)
+        self._legend_font = QFont("Consolas", 8, QFont.Weight.DemiBold)
+        self._axis_font = QFont("Consolas", 8)
+        self._empty_font = QFont("Segoe UI", 10, QFont.Weight.DemiBold)
+        self.setMouseTracking(True)
+        self.setMinimumSize(360, 240)
+        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
+
+    @property
+    def points(self) -> tuple[PriceHistoryPoint, ...]:
+        return tuple(self._points)
+
+    @property
+    def hovered_index(self) -> Optional[int]:
+        return self._hovered_index
+
+    def set_theme(self, theme: Union[str, ThemePalette]) -> None:
+        self._theme = get_theme(theme)
+        self.update()
+
+    def set_data(
+        self,
+        item_name: str,
+        points: Sequence[PriceHistoryPoint],
+        *,
+        scrap_value: int = 0,
+        range_label: str = "All",
+    ) -> None:
+        self._item_name = str(item_name or "").strip()
+        self._range_label = str(range_label or "All")
+        self._points = sorted(points, key=lambda p: p.timestamp)
+        self._scrap_value = max(0, int(scrap_value))
+        self._hovered_index = None
+        self.update()
+
+    def clear(self) -> None:
+        self.set_data("", (), scrap_value=0, range_label=self._range_label)
+
+    def _plot_rect(self) -> QRectF:
+        return QRectF(72.0, 38.0, max(10.0, self.width() - 94.0), max(10.0, self.height() - 68.0))
+
+    def _price_bounds(self) -> tuple[float, float]:
+        values: list[float] = []
+        for p in self._points:
+            values.append(float(p.min_price))
+            if p.avg_price is not None and p.avg_price > 0:
+                values.append(float(p.avg_price))
+        if self._scrap_value > 0:
+            values.append(float(self._scrap_value))
+        if not values:
+            return 0.0, 1000.0
+        lo = min(values)
+        hi = max(values)
+        if hi <= lo:
+            pad = max(100.0, hi * 0.2)
+            return max(0.0, lo - pad), hi + pad
+        span = hi - lo
+        padded_lo = max(0.0, lo - span * 0.12)
+        padded_hi = hi + span * 0.14
+        return padded_lo, padded_hi
+
+    def _x_for_ts(self, ts: float, plot: QRectF, t_min: float, t_span: float) -> float:
+        if t_span <= 0.0:
+            return plot.left() + plot.width() * 0.5
+        return plot.left() + ((ts - t_min) / t_span) * plot.width()
+
+    def _y_for_price(self, price: float, plot: QRectF, p_min: float, p_max: float) -> float:
+        span = max(1.0, p_max - p_min)
+        ratio = (price - p_min) / span
+        return plot.bottom() - ratio * plot.height()
+
+    def _update_hover(self, pos: QPointF) -> None:
+        if not self._points:
+            self._hovered_index = None
+            return
+        plot = self._plot_rect()
+        if not plot.contains(pos):
+            if self._hovered_index is not None:
+                self._hovered_index = None
+                self.update()
+            return
+        t_min = self._points[0].timestamp
+        t_max = self._points[-1].timestamp
+        t_span = max(0.0, t_max - t_min)
+        best_idx = 0
+        best_dist = float("inf")
+        for idx, pt in enumerate(self._points):
+            px = self._x_for_ts(pt.timestamp, plot, t_min, t_span)
+            dist = abs(px - pos.x())
+            if dist < best_dist:
+                best_dist = dist
+                best_idx = idx
+        if best_idx != self._hovered_index:
+            self._hovered_index = best_idx
+            self.update()
+
+    def mouseMoveEvent(self, event: QMouseEvent) -> None:
+        self._update_hover(event.position())
+        super().mouseMoveEvent(event)
+
+    def leaveEvent(self, event: QEvent) -> None:
+        if self._hovered_index is not None:
+            self._hovered_index = None
+            self.update()
+        super().leaveEvent(event)
+
+    def paintEvent(self, _event: QPaintEvent) -> None:
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        t = self._theme
+        w = float(self.width())
+        h = float(self.height())
+        plot = self._plot_rect()
+
+        painter.fillRect(self.rect(), QColor(t.chart_bg))
+        painter.setPen(QPen(QColor(t.border_primary), 1.0))
+        painter.drawRect(QRectF(0.5, 0.5, w - 1.0, h - 1.0))
+
+        header_rect = QRectF(1.0, 1.0, w - 2.0, 28.0)
+        painter.fillRect(header_rect, QColor(t.header_bg))
+        painter.setFont(self._title_font)
+        painter.setPen(QColor(t.header_text))
+        title = (
+            f"PRICE HISTORY  —  {self._item_name.upper()}  ({self._range_label})"
+            if self._item_name
+            else "PRICE HISTORY"
+        )
+        painter.drawText(
+            QRectF(10.0, 1.0, max(100.0, w - 310.0), 28.0),
+            Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft,
+            title,
+        )
+
+        # Draw legend dots with ellipses to avoid tofu glyphs across fonts.
+        min_color = QColor(t.chart_cash_line)
+        avg_color = QColor(t.chart_xp_line)
+        scrap_color = QColor(t.accent_warning)
+        legend_items: list[tuple[str, QColor]] = [("Min", min_color), ("Avg", avg_color)]
+        if self._scrap_value > 0:
+            legend_items.append(("Scrap", scrap_color))
+        painter.setFont(self._legend_font)
+        fm_leg = QFontMetricsF(self._legend_font)
+        lx = w - 12.0
+        for label, color in reversed(legend_items):
+            tw = fm_leg.horizontalAdvance(label)
+            lx -= tw
+            painter.setPen(QColor(t.text_secondary))
+            painter.drawText(QPointF(lx, 19.0), label)
+            lx -= 12.0
+            painter.setBrush(color)
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.drawEllipse(QPointF(lx + 4.0, 15.0), 3.5, 3.5)
+            lx -= 14.0
+
+        painter.setBrush(Qt.BrushStyle.NoBrush)
+
+        if not self._points:
+            painter.setFont(self._empty_font)
+            painter.setPen(QColor(t.text_muted))
+            msg = (
+                f"No price history recorded yet for {self._item_name}"
+                if self._item_name
+                else "Select an item or wait for price history sync"
+            )
+            painter.drawText(plot, Qt.AlignmentFlag.AlignCenter, msg)
+            return
+
+        p_min, p_max = self._price_bounds()
+        t_min = self._points[0].timestamp
+        t_max = self._points[-1].timestamp
+        t_span = max(0.0, t_max - t_min)
+
+        painter.setFont(self._axis_font)
+        grid_pen = QPen(QColor(t.chart_grid), 1.0, Qt.PenStyle.DashLine)
+        for i in range(5):
+            frac = i / 4.0
+            gy = plot.bottom() - frac * plot.height()
+            painter.setPen(grid_pen)
+            painter.drawLine(QPointF(plot.left(), gy), QPointF(plot.right(), gy))
+            val = p_min + frac * (p_max - p_min)
+            painter.setPen(QColor(t.chart_axis))
+            painter.drawText(
+                QRectF(4.0, gy - 8.0, plot.left() - 10.0, 16.0),
+                Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignRight,
+                _format_price_axis(val),
+            )
+
+        painter.setPen(QPen(QColor(t.border_primary), 1.0))
+        painter.drawLine(QPointF(plot.left(), plot.top()), QPointF(plot.left(), plot.bottom()))
+        painter.drawLine(QPointF(plot.left(), plot.bottom()), QPointF(plot.right(), plot.bottom()))
+
+        x_labels = 4 if len(self._points) >= 4 else len(self._points)
+        span_days = t_span / 86400.0
+        ts_fmt = "%m/%d" if span_days >= 2.0 else "%m/%d %H:%M"
+        if x_labels == 1:
+            dt = datetime.fromtimestamp(t_min).strftime(ts_fmt)
+            painter.setPen(QColor(t.chart_axis))
+            painter.drawText(
+                QRectF(plot.center().x() - 48.0, plot.bottom() + 4.0, 96.0, 18.0),
+                Qt.AlignmentFlag.AlignCenter,
+                dt,
+            )
+        else:
+            for i in range(x_labels):
+                frac = i / (x_labels - 1)
+                ts_val = t_min + frac * t_span
+                lx_pos = plot.left() + frac * plot.width()
+                dt = datetime.fromtimestamp(ts_val).strftime(ts_fmt)
+                painter.setPen(QColor(t.chart_axis))
+                align = Qt.AlignmentFlag.AlignCenter
+                rect_x = lx_pos - 46.0
+                if i == 0:
+                    align = Qt.AlignmentFlag.AlignLeft
+                    rect_x = plot.left()
+                elif i == x_labels - 1:
+                    align = Qt.AlignmentFlag.AlignRight
+                    rect_x = plot.right() - 92.0
+                painter.drawText(
+                    QRectF(rect_x, plot.bottom() + 4.0, 92.0, 18.0),
+                    align | Qt.AlignmentFlag.AlignVCenter,
+                    dt,
+                )
+
+        painter.save()
+        painter.setClipRect(plot)
+
+        if self._scrap_value > 0:
+            sy = self._y_for_price(float(self._scrap_value), plot, p_min, p_max)
+            scrap_pen = QPen(scrap_color, 1.3, Qt.PenStyle.DashDotLine)
+            painter.setPen(scrap_pen)
+            painter.setBrush(Qt.BrushStyle.NoBrush)
+            painter.drawLine(QPointF(plot.left(), sy), QPointF(plot.right(), sy))
+            badge_text = f"SCRAP ${self._scrap_value:,}"
+            fm_ax = QFontMetricsF(self._axis_font)
+            bw = fm_ax.horizontalAdvance(badge_text) + 10.0
+            by = max(plot.top() + 2.0, sy - 18.0)
+            badge_rect = QRectF(plot.right() - bw - 4.0, by, bw, 15.0)
+            bg_badge = QColor(t.bg_elevated)
+            bg_badge.setAlpha(220)
+            painter.setBrush(bg_badge)
+            painter.setPen(QPen(scrap_color, 0.8))
+            painter.drawRoundedRect(badge_rect, 2.0, 2.0)
+            painter.setPen(scrap_color)
+            painter.drawText(badge_rect, Qt.AlignmentFlag.AlignCenter, badge_text)
+
+        min_pts = [
+            QPointF(
+                self._x_for_ts(p.timestamp, plot, t_min, t_span),
+                self._y_for_price(float(p.min_price), plot, p_min, p_max),
+            )
+            for p in self._points
+        ]
+        avg_pts = [
+            QPointF(
+                self._x_for_ts(p.timestamp, plot, t_min, t_span),
+                self._y_for_price(float(p.avg_price), plot, p_min, p_max),
+            )
+            for p in self._points
+            if p.avg_price is not None and p.avg_price > 0
+        ]
+
+        if len(min_pts) >= 2:
+            fill_path = QPainterPath()
+            fill_path.moveTo(min_pts[0].x(), plot.bottom())
+            for pt in min_pts:
+                fill_path.lineTo(pt)
+            fill_path.lineTo(min_pts[-1].x(), plot.bottom())
+            fill_path.closeSubpath()
+            grad = QLinearGradient(0.0, plot.top(), 0.0, plot.bottom())
+            top_c = QColor(min_color)
+            top_c.setAlpha(48)
+            bot_c = QColor(min_color)
+            bot_c.setAlpha(4)
+            grad.setColorAt(0.0, top_c)
+            grad.setColorAt(1.0, bot_c)
+            painter.fillPath(fill_path, grad)
+
+            painter.setBrush(Qt.BrushStyle.NoBrush)
+            min_pen = QPen(min_color, 2.0)
+            min_pen.setCapStyle(Qt.PenCapStyle.RoundCap)
+            min_pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
+            painter.setPen(min_pen)
+            min_path = QPainterPath()
+            min_path.moveTo(min_pts[0])
+            for pt in min_pts[1:]:
+                min_path.lineTo(pt)
+            painter.drawPath(min_path)
+        elif len(min_pts) == 1:
+            painter.setBrush(min_color)
+            painter.setPen(QPen(QColor(t.chart_bg), 1.5))
+            painter.drawEllipse(min_pts[0], 4.5, 4.5)
+
+        if len(avg_pts) >= 2:
+            painter.setBrush(Qt.BrushStyle.NoBrush)
+            avg_pen = QPen(avg_color, 1.6, Qt.PenStyle.DashLine)
+            avg_pen.setCapStyle(Qt.PenCapStyle.RoundCap)
+            avg_pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
+            painter.setPen(avg_pen)
+            avg_path = QPainterPath()
+            avg_path.moveTo(avg_pts[0])
+            for pt in avg_pts[1:]:
+                avg_path.lineTo(pt)
+            painter.drawPath(avg_path)
+        elif len(avg_pts) == 1:
+            painter.setBrush(avg_color)
+            painter.setPen(QPen(QColor(t.chart_bg), 1.5))
+            painter.drawEllipse(avg_pts[0], 4.0, 4.0)
+
+        painter.setBrush(Qt.BrushStyle.NoBrush)
+        if self._hovered_index is not None and 0 <= self._hovered_index < len(self._points):
+            hp = self._points[self._hovered_index]
+            hx = min_pts[self._hovered_index].x()
+            hy = min_pts[self._hovered_index].y()
+            painter.setPen(QPen(QColor(t.border_accent), 1.0, Qt.PenStyle.DotLine))
+            painter.drawLine(QPointF(hx, plot.top()), QPointF(hx, plot.bottom()))
+
+            painter.setBrush(min_color)
+            painter.setPen(QPen(QColor(t.text_primary), 1.5))
+            painter.drawEllipse(QPointF(hx, hy), 4.5, 4.5)
+
+            dt_full = datetime.fromtimestamp(hp.timestamp).strftime("%Y-%m-%d %H:%M")
+            avg_str = f"${hp.avg_price:,}" if hp.avg_price is not None and hp.avg_price > 0 else "--"
+            parts = [
+                dt_full,
+                f"Min: ${hp.min_price:,}",
+                f"Avg: {avg_str}",
+                f"Listings: {hp.sample_count}",
+            ]
+            if self._scrap_value > 0:
+                pct = ((hp.min_price - self._scrap_value) / self._scrap_value) * 100.0
+                parts.append(f"vs Scrap: {pct:+.1f}%")
+            tip_text = "  |  ".join(parts)
+            fm_tip = QFontMetricsF(self._axis_font)
+            tw = fm_tip.horizontalAdvance(tip_text) + 18.0
+            tx = min(max(plot.left() + 6.0, hx - tw * 0.5), plot.right() - tw - 6.0)
+            ty = plot.top() + 8.0
+            tip_rect = QRectF(tx, ty, tw, 24.0)
+            tip_bg = QColor(t.bg_elevated)
+            tip_bg.setAlpha(238)
+            painter.setBrush(tip_bg)
+            painter.setPen(QPen(QColor(t.border_accent), 1.0))
+            painter.drawRoundedRect(tip_rect, 3.0, 3.0)
+            painter.setPen(QColor(t.text_primary))
+            painter.drawText(tip_rect, Qt.AlignmentFlag.AlignCenter, tip_text)
+
+        painter.restore()
