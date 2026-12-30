@@ -41,6 +41,7 @@ from df_tracker.core.ocr_parser import (
     parse_loot_popup,
     parse_outpost_sidebar,
 )
+from df_tracker.core.tracer import SpanTracer
 
 
 @dataclass(frozen=True)
@@ -151,11 +152,13 @@ class RapidOcrEngine:
         preprocess_fn: Optional[Callable[[Image.Image], Image.Image]] = None,
         enable_preprocessing: bool = True,
         on_ocr_timing: Optional[Callable[[float], None]] = None,
+        tracer: Optional[SpanTracer] = None,
     ) -> None:
         self._engine_factory = engine_factory or _default_rapidocr_factory
         self._preprocess_fn = preprocess_fn or preprocess_hud_crop
         self._enable_preprocessing = bool(enable_preprocessing)
         self._on_ocr_timing = on_ocr_timing
+        self._tracer = tracer
         self._engine: Any = None
         self._lock = threading.Lock()
         self._infer_lock = threading.Lock()
@@ -176,8 +179,17 @@ class RapidOcrEngine:
         engine = self._get_engine()
         arr = np.asarray(image.convert("RGB"))
         t0 = time.perf_counter()
-        with self._infer_lock:
-            raw_output = engine(arr)
+        if self._tracer is not None:
+            with self._tracer.start_span(
+                "rapidocr.infer",
+                category="ocr",
+                attributes={"size": f"{image.width}x{image.height}"},
+            ):
+                with self._infer_lock:
+                    raw_output = engine(arr)
+        else:
+            with self._infer_lock:
+                raw_output = engine(arr)
         if self._on_ocr_timing is not None:
             self._on_ocr_timing((time.perf_counter() - t0) * 1000.0)
         items = raw_output[0] if isinstance(raw_output, tuple) else raw_output
@@ -314,6 +326,39 @@ class RapidOcrEngine:
         self, image: Union[Image.Image, np.ndarray]
     ) -> tuple[Optional[LootReading], OcrResult]:
         pil_img = _coerce_pil_image(image)
+        if self._tracer is not None:
+            with self._tracer.start_span(
+                "ocr.read_loot",
+                category="ocr",
+                attributes={"crop": f"{pil_img.width}x{pil_img.height}"},
+            ):
+                return self._read_loot_impl(pil_img)
+        return self._read_loot_impl(pil_img)
+
+    def _read_loot_impl(
+        self, pil_img: Image.Image
+    ) -> tuple[Optional[LootReading], OcrResult]:
+        # Full DF1 loot modals are already ~400px tall; 3x upscaling blows them up to >1300px
+        # and stalls ONNX for 1.6-2.1s. Native scale keeps the modal anchor crisp in ~70-300ms.
+        if self._enable_preprocessing and pil_img.width >= 260 and pil_img.height >= 200:
+            fast_res = self._run_ocr_on_prepared(
+                preprocess_hud_crop(pil_img, scale=1, auto_threshold=False, pad=8),
+                joiner="\n",
+            )
+            if fast_res.text:
+                fast_parsed = parse_loot_popup(fast_res.text)
+                if fast_parsed is not None:
+                    return fast_parsed, fast_res
+            white_fast_res = self._run_ocr_on_prepared(
+                preprocess_white_hud_crop(pil_img, scale=1, pad=8),
+                joiner="\n",
+            )
+            if white_fast_res.text:
+                white_fast_parsed = parse_loot_popup(white_fast_res.text)
+                if white_fast_parsed is not None:
+                    return white_fast_parsed, white_fast_res
+            return None, fast_res
+
         parsed, res = self._read_and_parse(pil_img, parse_loot_popup, joiner="\n")
         if parsed is not None or not self._enable_preprocessing:
             return parsed, res
