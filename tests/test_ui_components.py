@@ -799,3 +799,56 @@ def test_screen_snip_overlay_drag_skip_cancel_and_paint(qapp: QApplication) -> N
         snip.close()
         snip.deleteLater()
         qapp.processEvents()
+
+
+def test_dashboard_thumbnails_button_crisp_icon_and_lightbox_dialog(
+    qapp: QApplication, tmp_path
+) -> None:
+    from PIL import Image
+    from df_tracker.core.models import ValuatedLootItem, ValuationAction
+    from df_tracker.ui.dashboard import DashboardWindow, LootImageLightboxDialog
+
+    crop_path = tmp_path / "loot_sample.jpg"
+    Image.new("RGB", (434, 390), (45, 32, 22)).save(crop_path, format="JPEG")
+
+    dash = DashboardWindow()
+    try:
+        assert dash.loot_view_thumbnails_button.text() == "Thumbnails"
+        icon = dash._get_loot_gallery_icon(str(crop_path))
+        assert icon is not None
+        sizes = icon.availableSizes()
+        assert sizes
+        assert sizes[0].width() >= 180
+        assert sizes[0].height() >= 140
+
+        entry = ValuatedLootItem(
+            timestamp=100.0,
+            item_name="Christmas Stocking",
+            raw_ocr_text="ITEM FOUND\nCHRISTMAS STOCKING\nYES [E]",
+            parsed_item_text="CHRISTMAS STOCKING",
+            kind="item",
+            quantity=1,
+            cash_value=0,
+            scrap_unit_value=0,
+            scrap_value=0,
+            market_unit_price=45000,
+            market_value=45000,
+            best_value=45000,
+            best_action=ValuationAction.SELL,
+            match_type="exact",
+            confidence=1.0,
+            crop_path=str(crop_path),
+        )
+        fixed = []
+        lightbox = LootImageLightboxDialog(entry, on_fix=lambda: fixed.append(True))
+        try:
+            assert not lightbox.grab().isNull()
+            lightbox._handle_fix()
+            assert fixed == [True]
+        finally:
+            lightbox.close()
+            lightbox.deleteLater()
+    finally:
+        dash.close()
+        dash.deleteLater()
+        qapp.processEvents()

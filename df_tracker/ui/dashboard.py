@@ -468,6 +468,78 @@ class LootCorrectionDialog(QDialog):
         buttons.rejected.connect(self.reject)
         layout.addWidget(buttons)
 
+
+class LootImageLightboxDialog(QDialog):
+    def __init__(
+        self,
+        entry: ValuatedLootItem,
+        *,
+        on_fix: Optional[Callable[[], None]] = None,
+        parent: Optional[QWidget] = None,
+    ) -> None:
+        super().__init__(parent)
+        self.setWindowTitle(f"Loot Screenshot — {entry.item_name}")
+        self.setMinimumWidth(520)
+        self._on_fix = on_fix
+
+        layout = QVBoxLayout(self)
+        layout.setSpacing(10)
+
+        image_label = QLabel(self)
+        image_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        if entry.crop_path and Path(entry.crop_path).exists():
+            pix = QPixmap(entry.crop_path)
+            if not pix.isNull():
+                if pix.width() > 760 or pix.height() > 540:
+                    pix = pix.scaled(
+                        760,
+                        540,
+                        Qt.AspectRatioMode.KeepAspectRatio,
+                        Qt.TransformationMode.SmoothTransformation,
+                    )
+                image_label.setPixmap(pix)
+            else:
+                image_label.setText("Unable to load screenshot image.")
+        else:
+            image_label.setText("No saved screenshot for this entry.")
+        layout.addWidget(image_label, stretch=1)
+
+        val = (
+            entry.cash_value
+            if entry.kind == LootKind.CASH.value
+            else max(entry.scrap_value, entry.market_value)
+        )
+        summary = QLabel(
+            f"{entry.item_name} x{entry.quantity}  ·  ${val:,} ({entry.best_action.value})",
+            self,
+        )
+        summary.setStyleSheet("font-weight: 700; font-size: 13px;")
+        layout.addWidget(summary)
+
+        raw_label = QLabel(
+            f"Raw OCR: {entry.raw_ocr_text or entry.parsed_item_text or entry.item_name}",
+            self,
+        )
+        raw_label.setProperty("role", "secondary")
+        raw_label.setWordWrap(True)
+        layout.addWidget(raw_label)
+
+        btn_row = QHBoxLayout()
+        btn_row.addStretch(1)
+        if entry.kind != LootKind.CASH.value and self._on_fix is not None:
+            fix_btn = QPushButton("Fix / Correct Item", self)
+            fix_btn.clicked.connect(self._handle_fix)
+            btn_row.addWidget(fix_btn)
+        close_btn = QPushButton("Close", self)
+        close_btn.clicked.connect(self.accept)
+        btn_row.addWidget(close_btn)
+        layout.addLayout(btn_row)
+
+    def _handle_fix(self) -> None:
+        self.accept()
+        if self._on_fix is not None:
+            self._on_fix()
+
     def selected_item_name(self) -> str:
         return self.item_combo.currentText().strip()
 
@@ -845,8 +917,8 @@ class DashboardWindow(QMainWindow):
         self.loot_thumbnail_list.setViewMode(QListView.ViewMode.IconMode)
         self.loot_thumbnail_list.setResizeMode(QListView.ResizeMode.Adjust)
         self.loot_thumbnail_list.setMovement(QListView.Movement.Static)
-        self.loot_thumbnail_list.setIconSize(QSize(180, 96))
-        self.loot_thumbnail_list.setGridSize(QSize(210, 152))
+        self.loot_thumbnail_list.setIconSize(QSize(260, 180))
+        self.loot_thumbnail_list.setGridSize(QSize(290, 236))
         self.loot_thumbnail_list.setWordWrap(True)
         self.loot_thumbnail_list.setSpacing(10)
         self.loot_thumbnail_list.itemDoubleClicked.connect(
@@ -878,7 +950,7 @@ class DashboardWindow(QMainWindow):
         )
         footer_row.addWidget(self.loot_view_detailed_button)
 
-        self.loot_view_thumbnails_button = QPushButton("Thumbs", page)
+        self.loot_view_thumbnails_button = QPushButton("Thumbnails", page)
         self.loot_view_thumbnails_button.setCheckable(True)
         self.loot_view_thumbnails_button.setFixedHeight(22)
         self.loot_view_thumbnails_button.setStyleSheet(compact_btn_style)
@@ -2044,8 +2116,22 @@ class DashboardWindow(QMainWindow):
 
     def _on_loot_thumbnail_activated(self, item: QListWidgetItem) -> None:
         idx = item.data(Qt.ItemDataRole.UserRole)
-        if idx is not None:
-            self.open_loot_correction_dialog(int(idx))
+        if idx is None:
+            return
+        entry_idx = int(idx)
+        if entry_idx < 0 or entry_idx >= len(self._loot_entries):
+            return
+        entry = self._loot_entries[entry_idx]
+        dialog = LootImageLightboxDialog(
+            entry,
+            on_fix=(
+                (lambda i=entry_idx: self.open_loot_correction_dialog(i))
+                if entry.kind != LootKind.CASH.value
+                else None
+            ),
+            parent=self,
+        )
+        dialog.exec()
 
     def _get_loot_gallery_icon(self, crop_path: str) -> Optional[QIcon]:
         if not crop_path:
@@ -2059,13 +2145,13 @@ class DashboardWindow(QMainWindow):
         if pix.isNull():
             return None
         scaled = pix.scaled(
+            260,
             180,
-            96,
             Qt.AspectRatioMode.KeepAspectRatio,
             Qt.TransformationMode.SmoothTransformation,
         )
         icon = QIcon(scaled)
-        if len(self._loot_gallery_icon_cache) >= 100:
+        if len(self._loot_gallery_icon_cache) >= 200:
             self._loot_gallery_icon_cache.pop(next(iter(self._loot_gallery_icon_cache)))
         self._loot_gallery_icon_cache[crop_path] = icon
         return icon
