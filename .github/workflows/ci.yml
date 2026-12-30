@@ -29,6 +29,7 @@ jobs:
             Write-Error "Hardcoded user home path detected:`n$hits"
             exit 1
           }
+          exit 0
       - name: Syntax check
         run: python -m compileall -q df_tracker tests run.py
       - name: Run pytest suite
