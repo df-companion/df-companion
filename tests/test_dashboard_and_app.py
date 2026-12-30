@@ -656,6 +656,13 @@ def test_app_snapshot_status_and_hotkey_actions_and_timer_lifecycle(
             "App Spike",
         }
         assert not app.dashboard.perf_timeline_chart.grab().isNull()
+
+        app._record_ocr_timing(950.0)
+        ocr_spikes = [s for s in app.perf_monitor.spikes() if s.kind == "OCR"]
+        assert len(ocr_spikes) == 1
+        import sys
+        if sys.platform == "win32":
+            assert ocr_spikes[0].memory_mb > 5.0
     finally:
         app.shutdown()
         qapp.processEvents()

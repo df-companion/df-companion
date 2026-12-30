@@ -214,7 +214,24 @@ class PerformanceChartWidget(QWidget):
         self.update()
 
     def append_point(self, point: ChartPoint) -> None:
-        self._points.append(point)
+        if self._points and point.elapsed_seconds < self._points[-1].elapsed_seconds:
+            # Async loot events carry earlier capture timestamps; keep timeline monotonic.
+            items = list(self._points)
+            inserted = False
+            for idx, existing in enumerate(items):
+                if point.elapsed_seconds < existing.elapsed_seconds:
+                    items.insert(idx, point)
+                    inserted = True
+                    break
+                if point.elapsed_seconds == existing.elapsed_seconds:
+                    items[idx] = point
+                    inserted = True
+                    break
+            if not inserted:
+                items.append(point)
+            self._points = deque(items, maxlen=self._points.maxlen)
+        else:
+            self._points.append(point)
         self._cache_dirty = True
         if self.isVisible():
             self.update()
@@ -810,11 +827,12 @@ class PerfTimelineChart(QWidget):
             painter.drawText(plot, Qt.AlignmentFlag.AlignCenter, "Collecting performance telemetry...")
             return
 
-        t_min = self._samples[0].elapsed_seconds
-        t_max = self._samples[-1].elapsed_seconds
+        ordered = sorted(self._samples, key=lambda s: s.elapsed_seconds)
+        t_min = ordered[0].elapsed_seconds
+        t_max = ordered[-1].elapsed_seconds
         t_span = max(1.0, t_max - t_min)
-        cpu_ceil = max(25.0, max(s.cpu_percent for s in self._samples) * 1.15)
-        ocr_ceil = max(200.0, max(s.ocr_ms for s in self._samples) * 1.15)
+        cpu_ceil = max(25.0, max(s.cpu_percent for s in ordered) * 1.15)
+        ocr_ceil = max(200.0, max(s.ocr_ms for s in ordered) * 1.15)
 
         axis_font = QFont("Segoe UI", 8)
         painter.setFont(axis_font)
@@ -831,7 +849,7 @@ class PerfTimelineChart(QWidget):
 
         cpu_path = QPainterPath()
         ocr_path = QPainterPath()
-        for idx, sample in enumerate(self._samples):
+        for idx, sample in enumerate(ordered):
             x = _x(sample.elapsed_seconds)
             y_cpu = plot.bottom() - min(1.0, max(0.0, sample.cpu_percent / cpu_ceil)) * plot.height()
             y_ocr = plot.bottom() - min(1.0, max(0.0, sample.ocr_ms / ocr_ceil)) * plot.height()
@@ -842,6 +860,9 @@ class PerfTimelineChart(QWidget):
                 cpu_path.lineTo(x, y_cpu)
                 ocr_path.lineTo(x, y_ocr)
 
+        painter.save()
+        painter.setClipRect(plot)
+        painter.setBrush(Qt.BrushStyle.NoBrush)
         painter.setPen(QPen(QColor(self._theme.accent_xp), 2.0))
         painter.drawPath(cpu_path)
         painter.setPen(QPen(QColor(self._theme.accent_cash), 1.6, Qt.PenStyle.DashLine))
@@ -861,3 +882,4 @@ class PerfTimelineChart(QWidget):
             painter.setBrush(color)
             painter.setPen(Qt.PenStyle.NoPen)
             painter.drawEllipse(QPointF(sx, plot.top() + 8.0), 4.0, 4.0)
+        painter.restore()

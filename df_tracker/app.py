@@ -265,7 +265,7 @@ class DFTrackerApp(QObject):
                 self._window_helper = None
 
         self._ocr_engine: Optional[RapidOcrEngine] = (
-            RapidOcrEngine(on_ocr_timing=self.perf_monitor.record_ocr_ms)
+            RapidOcrEngine(on_ocr_timing=self._record_ocr_timing)
             if self._window_helper is not None
             else None
         )
@@ -917,7 +917,8 @@ class DFTrackerApp(QObject):
         if event.outpost_under_attack:
             self.dashboard.append_ocr_debug("[ALERT] OUTPOST IS UNDER ATTACK!")
 
-        snap = self.session_engine.snapshot(ts)
+        display_ts = max(ts, self._last_live_refresh_at)
+        snap = self.session_engine.snapshot(display_ts)
         combined = self._combined_valuation(snap)
         total_money_hr = (
             combined.best_combined_total * 3600.0 / snap.active_seconds
@@ -927,37 +928,51 @@ class DFTrackerApp(QObject):
 
         self.dashboard.update_live_snapshot(snap, valuation=combined)
         self.overlay.update_snapshot(snap, valuation=combined)
-        self._last_live_refresh_at = ts
+        self._last_live_refresh_at = display_ts
         self.dashboard.append_live_chart_point(
             ChartPoint(
                 elapsed_seconds=snap.active_seconds,
                 xp_per_hour=snap.session_xp_per_hour,
                 cash_per_hour=total_money_hr,
-                timestamp=ts,
+                timestamp=display_ts,
             )
         )
 
-        if ts - self._last_sample_persisted_at >= 5.0:
+        if display_ts - self._last_sample_persisted_at >= 5.0:
             val = self.valuation_engine.summary()
             sample_rec = self.session_engine.to_sample_record(
-                sid, timestamp=ts, snapshot=snap
+                sid, timestamp=display_ts, snapshot=snap
             )
             session_rec = replace(
                 self.session_engine.to_session_record(
-                    ended_at=ts, tag=self._run_tag, session_id=sid, snapshot=snap
+                    ended_at=display_ts, tag=self._run_tag, session_id=sid, snapshot=snap
                 ),
                 session_cash_per_hour=total_money_hr,
                 loot_scrap_total=val.scrap_total,
                 loot_market_total=val.market_sell_total,
             )
             self.db.save_sample_and_session(sample_rec, session_rec)
-            self._last_sample_persisted_at = ts
+            self._last_sample_persisted_at = display_ts
 
         ui_ms = (time.perf_counter() - _t_ui0) * 1000.0
-        if self.perf_monitor.record_ui_ms(ui_ms):
+        if self.perf_monitor.record_ui_ms(
+            ui_ms,
+            elapsed_seconds=snap.active_seconds,
+            memory_mb=get_process_memory_mb(),
+        ):
             self.dashboard.append_ocr_debug(
                 f"[PERF] Slow UI tick: {ui_ms:.1f} ms"
             )
+
+    def _record_ocr_timing(self, ms: float) -> None:
+        now = float(self._clock())
+        snap = self.session_engine.snapshot(now)
+        self.perf_monitor.record_ocr_ms(
+            ms,
+            elapsed_seconds=snap.active_seconds,
+            memory_mb=get_process_memory_mb(),
+            timestamp=now,
+        )
 
     def apply_loot_correction(
         self,

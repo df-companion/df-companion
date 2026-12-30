@@ -1369,3 +1369,7 @@ def test_win32_window_virtual_keys_and_helper_edge_cases() -> None:
     assert isinstance(set_app_user_model_id(), bool)
     assert isinstance(enable_dpi_awareness(), bool)
     assert isinstance(set_process_below_normal_priority(), bool)
+    if sys.platform == "win32":
+        from df_tracker.capture.win32_window import get_process_memory_mb
+
+        assert get_process_memory_mb() > 5.0

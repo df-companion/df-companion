@@ -852,3 +852,45 @@ def test_dashboard_thumbnails_button_crisp_icon_and_lightbox_dialog(
         dash.close()
         dash.deleteLater()
         qapp.processEvents()
+
+
+def test_chart_monotonic_append_and_perf_timeline_no_red_fill(qapp: QApplication) -> None:
+    from df_tracker.core.perf_monitor import PerfMonitor
+    from df_tracker.ui.charts import ChartPoint, PerfTimelineChart, PerformanceChartWidget
+
+    chart = PerformanceChartWidget()
+    try:
+        chart.resize(600, 220)
+        chart.append_point(ChartPoint(elapsed_seconds=10.0, xp_per_hour=100.0, cash_per_hour=1000.0))
+        chart.append_point(ChartPoint(elapsed_seconds=30.0, xp_per_hour=200.0, cash_per_hour=2000.0))
+        chart.append_point(ChartPoint(elapsed_seconds=20.0, xp_per_hour=150.0, cash_per_hour=1500.0))
+        chart.append_point(ChartPoint(elapsed_seconds=20.0, xp_per_hour=160.0, cash_per_hour=1600.0))
+        elapsed = [pt.elapsed_seconds for pt in chart._points]
+        assert elapsed == [10.0, 20.0, 30.0]
+        assert chart._points[1].cash_per_hour == 1600.0
+    finally:
+        chart.deleteLater()
+
+    pm = PerfMonitor()
+    pm.record_ocr_ms(950.0, elapsed_seconds=10.0, memory_mb=120.0, timestamp=1010.0)
+    pm.sample_tick(20.0, memory_mb=120.0, timestamp=1020.0)
+    pm.sample_tick(5.0, memory_mb=118.0, timestamp=1005.0)
+    pm.sample_tick(12.0, memory_mb=119.0, timestamp=1012.0)
+
+    perf_chart = PerfTimelineChart()
+    try:
+        perf_chart.resize(640, 220)
+        perf_chart.set_data(pm.history(), pm.spikes())
+        pix = perf_chart.grab()
+        assert not pix.isNull()
+        img = pix.toImage()
+        red_pixels = 0
+        for x in range(80, 560, 12):
+            for y in range(60, 180, 12):
+                c = img.pixelColor(x, y)
+                if c.red() > 180 and c.green() < 70 and c.blue() < 70:
+                    red_pixels += 1
+        assert red_pixels == 0
+    finally:
+        perf_chart.deleteLater()
+        qapp.processEvents()
