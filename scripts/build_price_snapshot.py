@@ -33,6 +33,46 @@ def load_existing_snapshot(path: Path) -> dict:
 
 
 ALWAYS_POLL_CATEGORIES: tuple[str, ...] = ("implants",)
+HIGH_VOLATILITY_CATEGORIES: frozenset[str] = frozenset(
+    {
+        "ammo_grenade",
+        "ammo_handgun",
+        "ammo_rifle",
+        "ammo_shotgun",
+        "backpack",
+        "barricading",
+        "food",
+        "implants",
+        "medical",
+        "misc",
+    }
+)
+HIGH_VOLATILITY_INTERVAL_SECONDS: float = 1800.0  # 30 min target refresh
+LOW_VOLATILITY_INTERVAL_SECONDS: float = 21600.0  # 6 hr target refresh (weps/armour/headwear)
+
+
+def _category_refresh_interval(category: str) -> float:
+    return (
+        HIGH_VOLATILITY_INTERVAL_SECONDS
+        if category in HIGH_VOLATILITY_CATEGORIES
+        else LOW_VOLATILITY_INTERVAL_SECONDS
+    )
+
+
+def _prioritize_categories(
+    categories: list[str],
+    category_ts: dict[str, float],
+    *,
+    now: float,
+) -> list[str]:
+    def _sort_key(cat: str) -> tuple[float, float, str]:
+        last_ts = float(category_ts.get(cat, 0.0))
+        if last_ts <= 0.0:
+            return (float("-inf"), 0.0, cat)
+        staleness_ratio = max(0.0, now - last_ts) / _category_refresh_interval(cat)
+        return (-staleness_ratio, last_ts, cat)
+
+    return sorted(categories, key=_sort_key)
 
 
 def _build_catalog_lookup(catalog_items: list[dict]) -> tuple[dict[str, str], list[str]]:
@@ -91,8 +131,9 @@ def main() -> int:
         str(k): float(v) for k, v in dict(existing.get("category_ts") or {}).items()
     }
 
-    # Refresh oldest / never-fetched categories first so rolling cron runs cover all 19 categories.
-    categories.sort(key=lambda c: float(category_ts.get(c, 0.0)))
+    # Refresh most overdue categories first (high-volatility consumables/ammo/misc every ~30m,
+    # weapons/armour/headwear every ~6h) while never-fetched categories always run first.
+    categories = _prioritize_categories(categories, category_ts, now=time.time())
     targets = categories if args.max_categories <= 0 else categories[: args.max_categories]
 
     client = DFProfilerMarketClient(

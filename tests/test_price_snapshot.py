@@ -135,3 +135,31 @@ def test_build_catalog_lookup_includes_implants_category():
     assert "monkeyimplant" not in name_map
     assert "stanplant" not in name_map
     assert "aa12" in name_map
+
+
+def test_prioritize_categories_favors_volatile_over_weapons_and_armour():
+    from scripts.build_price_snapshot import _prioritize_categories
+
+    now = 100_000.0
+    cats = [
+        "armour",
+        "weapon_rifle",
+        "food",
+        "ammo_rifle",
+        "medical",
+        "barricading",
+        "misc",
+        "implants",
+    ]
+    # All refreshed 1h ago except implants (never fetched)
+    ts = {c: now - 3600.0 for c in cats if c != "implants"}
+    ordered = _prioritize_categories(cats, ts, now=now)
+    assert ordered[0] == "implants"
+    assert set(ordered[1:6]) == {"food", "ammo_rifle", "medical", "barricading", "misc"}
+    assert ordered[-2:] == ["armour", "weapon_rifle"]
+
+    # When weapon_rifle is 7h stale (ratio ~1.17) and food is 15m fresh (ratio 0.5),
+    # weapon_rifle rotates ahead of food.
+    ts2 = {"weapon_rifle": now - 25_200.0, "food": now - 900.0}
+    ordered2 = _prioritize_categories(["food", "weapon_rifle"], ts2, now=now)
+    assert ordered2 == ["weapon_rifle", "food"]
