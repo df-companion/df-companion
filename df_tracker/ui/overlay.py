@@ -57,8 +57,6 @@ OVERLAY_ROW_KEYS: tuple[str, ...] = (
     "eta",
     "money_rate",
     "session",
-    "current_loot",
-    "loot_verdict",
     "last_loot",
     "timer",
     "hotkeys",
@@ -72,8 +70,6 @@ DEFAULT_OVERLAY_ROW_VISIBILITY: dict[str, bool] = {
     "eta": True,
     "money_rate": True,
     "session": True,
-    "current_loot": True,
-    "loot_verdict": True,
     "last_loot": True,
     "timer": True,
     "hotkeys": True,
@@ -386,21 +382,35 @@ class MiniHudOverlay(QWidget):
         self._row_widgets["session"] = session_row
         content_layout.addWidget(session_row)
 
-        cur_loot_row, self._current_loot_label, _ = self._create_kpi_row(
-            content, "CURRENT LOOT", "--", value_role="sub"
-        )
-        self._row_widgets["current_loot"] = cur_loot_row
-        content_layout.addWidget(cur_loot_row)
+        loot_row = QFrame(content)
+        loot_row.setProperty("hudRow", True)
+        loot_layout = QVBoxLayout(loot_row)
+        loot_layout.setContentsMargins(6, 2, 6, 2)
+        loot_layout.setSpacing(1)
 
-        verdict_row, self._loot_verdict_label, _ = self._create_kpi_row(
-            content, "VERDICT", "--", value_role="sub"
+        loot_top = QHBoxLayout()
+        loot_top.setContentsMargins(0, 0, 0, 0)
+        loot_top.setSpacing(6)
+        loot_key = QLabel("LOOT", loot_row)
+        loot_key.setProperty("hudRole", "label")
+        self._last_loot_label = QLabel("Ready", loot_row)
+        self._last_loot_label.setProperty("hudRole", "sub")
+        self._last_loot_label.setAlignment(
+            Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter
         )
-        self._row_widgets["loot_verdict"] = verdict_row
-        content_layout.addWidget(verdict_row)
+        loot_top.addWidget(loot_key)
+        loot_top.addStretch(1)
+        loot_top.addWidget(self._last_loot_label)
+        loot_layout.addLayout(loot_top)
 
-        loot_row, self._last_loot_label, _ = self._create_kpi_row(
-            content, "LAST LOOT", "Ready", value_role="sub"
+        self._loot_verdict_label = QLabel("Waiting for loot...", loot_row)
+        self._loot_verdict_label.setProperty("hudRole", "sub")
+        self._loot_verdict_label.setAlignment(
+            Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter
         )
+        loot_layout.addWidget(self._loot_verdict_label)
+        self._current_loot_label = self._last_loot_label
+
         self._row_widgets["last_loot"] = loot_row
         content_layout.addWidget(loot_row)
 
@@ -558,8 +568,8 @@ class MiniHudOverlay(QWidget):
         from df_tracker.core.valuation import evaluate_loot_verdict
 
         if entry is None:
-            self._set_label_text(self._current_loot_label, "--")
-            self._set_label_text(self._loot_verdict_label, "--")
+            self._set_label_text(self._last_loot_label, "Ready")
+            self._set_label_text(self._loot_verdict_label, "Waiting for loot...")
             self._loot_verdict_label.setStyleSheet("")
             return
 
@@ -570,13 +580,14 @@ class MiniHudOverlay(QWidget):
         )
         qty = max(1, int(getattr(entry, "quantity", 1)))
         name = str(entry.item_name or "Item")
-        if len(name) > 20:
-            name = name[:19] + "..."
+        if len(name) > 22:
+            name = name[:21] + "..."
         qty_sfx = f" x{qty}" if qty > 1 else ""
-        self._set_label_text(
-            self._current_loot_label,
+        _, g1 = self._set_label_text(
+            self._last_loot_label,
             f"{name}{qty_sfx} | ${val:,}",
         )
+        self._last_loot_label.setStyleSheet("")
         label, state = evaluate_loot_verdict(
             val,
             entry.best_action,
@@ -588,21 +599,41 @@ class MiniHudOverlay(QWidget):
             "skip": self._theme.accent_warning,
             "discarded": self._theme.text_muted,
         }.get(state, self._theme.text_secondary)
-        self._set_label_text(self._loot_verdict_label, label)
+        _, g2 = self._set_label_text(self._loot_verdict_label, label)
         self._loot_verdict_label.setStyleSheet(f"color: {color}; font-weight: 800;")
-        self._grow_to_fit_text()
+        if g1 or g2:
+            self._grow_to_fit_text()
 
     def set_loot_feedback(self, state: str, message: str) -> None:
         text = str(message or "").strip() or "Ready"
         if len(text) > 36:
             text = text[:33].rstrip() + "..."
+        if state == "scanning":
+            _, grew = self._set_label_text(self._loot_verdict_label, "Scanning loot...")
+            self._loot_verdict_label.setStyleSheet(
+                f"color: {self._theme.accent_warning}; font-weight: 700;"
+            )
+            if grew:
+                self._grow_to_fit_text()
+            return
+        if state == "verified":
+            _, grew = self._set_label_text(self._loot_verdict_label, f"OK: {text}")
+            self._loot_verdict_label.setStyleSheet(
+                f"color: {self._theme.accent_boost}; font-weight: 700;"
+            )
+            if grew:
+                self._grow_to_fit_text()
+            return
+        if state in ("missed", "removed"):
+            _, grew = self._set_label_text(self._loot_verdict_label, text)
+            color = self._theme.accent_danger if state == "missed" else self._theme.text_muted
+            self._loot_verdict_label.setStyleSheet(f"color: {color}; font-weight: 700;")
+            if grew:
+                self._grow_to_fit_text()
+            return
         _, grew = self._set_label_text(self._last_loot_label, text)
         color = {
-            "scanning": self._theme.accent_warning,
             "captured": self._theme.accent_boost,
-            "verified": self._theme.accent_boost,
-            "missed": self._theme.accent_danger,
-            "removed": self._theme.accent_danger,
         }.get(state, self._theme.text_muted)
         if self._last_loot_label.property("_fb_state") != state:
             self._last_loot_label.setProperty("_fb_state", state)

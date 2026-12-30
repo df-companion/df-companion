@@ -767,7 +767,7 @@ def test_app_loot_discard_decision_excludes_value_and_updates_verdict(
         assert len(app.valuation_engine.entries_view) == 1
         assert app.valuation_engine.entries_view[0].discarded is True
         assert app.valuation_engine.summary().best_loot_total == 0
-        assert app.overlay._loot_verdict_label.text() == "DISCARDED"
+        assert "DISCARDED" in app.overlay._loot_verdict_label.text()
     finally:
         app.shutdown()
         qapp.processEvents()

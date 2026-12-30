@@ -129,9 +129,7 @@ OVERLAY_ROW_LABELS: dict[str, str] = {
     "eta": "Level-Up ETA",
     "money_rate": "Total $ / hr & Breakdown",
     "session": "Session Duration / Net EXP / Deaths",
-    "current_loot": "Current Loot Item & Value",
-    "loot_verdict": "Take / Skip Loot Verdict",
-    "last_loot": "Last Loot & OCR Feedback",
+    "last_loot": "Current Loot, Value & Take/Skip Verdict",
     "timer": "Next-Expiring Timer",
     "hotkeys": "Shortcut Hints Bar",
 }
