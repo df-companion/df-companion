@@ -183,6 +183,8 @@ class DFTrackerApp(QObject):
         self._last_perf_update_at: float = -1.0
         self._in_inner_city: bool = False
         self._auto_stopped_for_outpost: bool = False
+        self._confirmed_outpost: bool = False
+        self._paused_for_inventory: bool = False
         self._xp_missing_since: Optional[float] = None
         self._last_detected_hwnd: Optional[int] = None
         self.perf_monitor = PerfMonitor()
@@ -621,30 +623,52 @@ class DFTrackerApp(QObject):
             or event.source != "capture"
         ):
             return
+        if event.outpost is not None:
+            self._in_inner_city = False
+            self._confirmed_outpost = True
+            self._auto_stopped_for_outpost = True
+            self._paused_for_inventory = False
+            self._xp_missing_since = None
+            self.session_engine.pause(ts)
+            if self._active_session_id is not None and self._has_run_data():
+                self._write_active_session(self._active_session_id, ts)
+                self.refresh_history()
+            self.overlay.set_status("paused", "OUTPOST (STOPPED)")
+            self.dashboard.set_status("paused", "OUTPOST (STOPPED)")
+            self.tray.set_paused_state(True)
+            self.dashboard.set_paused_state(True)
+            return
+
         if event.xp is not None:
             self._xp_missing_since = None
-            if not self._in_inner_city:
+            if self._confirmed_outpost:
+                self._confirmed_outpost = False
+                self._auto_stopped_for_outpost = False
+                self._paused_for_inventory = False
                 self._in_inner_city = True
-                if self._auto_stopped_for_outpost:
-                    self._auto_stopped_for_outpost = False
-                    if self._has_run_data():
-                        self.start_new_session()
-                    elif self.session_engine.is_paused:
-                        self.session_engine.resume(ts)
-                        self._show_running_state()
+                if self._has_run_data():
+                    self.start_new_session()
+                elif self.session_engine.is_paused:
+                    self.session_engine.resume(ts)
+                    self._show_running_state()
+            elif self._paused_for_inventory:
+                self._paused_for_inventory = False
+                self._in_inner_city = True
+                if self.session_engine.is_paused:
+                    self.session_engine.resume(ts)
+                    self._show_running_state()
+            else:
+                self._in_inner_city = True
         elif self._in_inner_city:
             if self._xp_missing_since is None:
                 self._xp_missing_since = ts
             elif (ts - self._xp_missing_since) >= INNER_CITY_ABSENCE_STOP_SECONDS:
                 self._in_inner_city = False
-                self._auto_stopped_for_outpost = True
+                self._paused_for_inventory = True
                 self._xp_missing_since = None
                 self.session_engine.pause(ts)
-                if self._active_session_id is not None and self._has_run_data():
-                    self._write_active_session(self._active_session_id, ts)
-                    self.refresh_history()
-                self.overlay.set_status("paused", "OUTPOST (STOPPED)")
-                self.dashboard.set_status("paused", "OUTPOST (STOPPED)")
+                self.overlay.set_status("paused", "PAUSED (INVENTORY)")
+                self.dashboard.set_status("paused", "PAUSED (INVENTORY)")
                 self.tray.set_paused_state(True)
                 self.dashboard.set_paused_state(True)
 
@@ -797,6 +821,8 @@ class DFTrackerApp(QObject):
         self.valuation_engine.set_session_id(rec.id)
         self._last_sample_persisted_at = 0.0
         self._auto_stopped_for_outpost = False
+        self._confirmed_outpost = False
+        self._paused_for_inventory = False
         self._xp_missing_since = None
         self._show_running_state()
         self._refresh_loot_views()
@@ -1354,6 +1380,18 @@ class DFTrackerApp(QObject):
 
     def _on_capture_status(self, status: str) -> None:
         self._follow_game_window()
+        if status == CaptureStatus.WAITING.value and (
+            self._in_inner_city or self._paused_for_inventory
+        ):
+            ts = float(self._clock())
+            self._in_inner_city = False
+            self._paused_for_inventory = False
+            self._confirmed_outpost = True
+            self._auto_stopped_for_outpost = True
+            self.session_engine.pause(ts)
+            if self._active_session_id is not None and self._has_run_data():
+                self._write_active_session(self._active_session_id, ts)
+                self.refresh_history()
         if self.session_engine.snapshot(self._clock()).is_paused:
             return
         self.overlay.set_status(status, status)

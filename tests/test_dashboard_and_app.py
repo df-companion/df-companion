@@ -676,4 +676,65 @@ def test_app_snapshot_status_and_hotkey_actions_and_timer_lifecycle(
         qapp.processEvents()
 
 
+def test_inventory_open_pauses_same_session_while_outpost_starts_new_session(
+    qapp: QApplication, tmp_path: Path
+) -> None:
+    from df_tracker.app import DFTrackerApp, INNER_CITY_ABSENCE_STOP_SECONDS
+    from df_tracker.capture.ocr_engine import CaptureEvent
+    from df_tracker.core.models import HudSource, OutpostSidebarReading, XpReading
+
+    now = [1_000.0]
+    app = DFTrackerApp(
+        db_path=tmp_path / "transition.db",
+        enable_network=False,
+        auto_start_worker=False,
+        clock=lambda: now[0],
+    )
+    try:
+        xp1 = XpReading(
+            level=100, current_xp=500_000, target_xp=1_000_000, percent=50.0, precision_step=1, source=HudSource.INNER_CITY
+        )
+        xp2 = XpReading(
+            level=100, current_xp=520_000, target_xp=1_000_000, percent=52.0, precision_step=1, source=HudSource.INNER_CITY
+        )
+        app.handle_capture_event(CaptureEvent(timestamp=1_000.0, xp=xp1, source="capture"))
+        now[0] = 1_005.0
+        app.handle_capture_event(CaptureEvent(timestamp=1_005.0, xp=xp2, source="capture"))
+        assert app.session_engine.snapshot(1_005.0).xp_gained == 20_000
+
+        sid_before = app._active_session_id
+        app.handle_capture_event(CaptureEvent(timestamp=1_010.0, source="capture"))
+        app.handle_capture_event(
+            CaptureEvent(timestamp=1_010.0 + INNER_CITY_ABSENCE_STOP_SECONDS + 1.0, source="capture")
+        )
+        assert app.session_engine.is_paused is True
+        assert app._paused_for_inventory is True
+        assert app._confirmed_outpost is False
+
+        xp3 = XpReading(
+            level=100, current_xp=530_000, target_xp=1_000_000, percent=53.0, precision_step=1, source=HudSource.INNER_CITY
+        )
+        now[0] = 1_010.0 + INNER_CITY_ABSENCE_STOP_SECONDS + 5.0
+        app.handle_capture_event(CaptureEvent(timestamp=now[0], xp=xp3, source="capture"))
+        assert app._active_session_id == sid_before
+        assert app.session_engine.is_paused is False
+        assert app.session_engine.snapshot(now[0]).xp_gained == 30_000
+
+        outpost = OutpostSidebarReading(
+            level=100, current_xp=530_000, target_xp=1_000_000, percent=53.0, cash=5000
+        )
+        now[0] += 5.0
+        app.handle_capture_event(CaptureEvent(timestamp=now[0], outpost=outpost, source="capture"))
+        assert app._confirmed_outpost is True
+        assert app.session_engine.is_paused is True
+
+        now[0] += 5.0
+        app.handle_capture_event(CaptureEvent(timestamp=now[0], xp=xp3, source="capture"))
+        assert app._active_session_id != sid_before
+        assert app.session_engine.snapshot(now[0]).xp_gained == 0
+    finally:
+        app.shutdown()
+        qapp.processEvents()
+
+
 

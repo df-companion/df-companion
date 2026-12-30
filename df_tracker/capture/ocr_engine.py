@@ -504,6 +504,7 @@ class CaptureWorker:
         self._modal_confirm_at: float = 0.0
         self._crop_seq: int = 0
         self._next_boost_poll_at: float = 0.0
+        self._next_outpost_probe_at: float = 0.0
         self._last_xp_gray: Optional[np.ndarray] = None
         self._last_xp_ocr_at: float = 0.0
         self._last_xp_reading: Optional[XpReading] = None
@@ -840,6 +841,24 @@ class CaptureWorker:
                 )
                 boost_reading, boost_res = self._ocr_engine.read_exp_boost(boost_crop)
                 raw_texts["boost"] = boost_res.text
+            # When Inner City XP disappears, probe the Outpost sidebar sparsely (every 4s)
+            # so returning to the Outpost is distinguished from simply opening Inventory.
+            if (
+                xp_reading is None
+                and "outpost_sidebar" in regions
+                and now >= self._next_outpost_probe_at
+            ):
+                self._next_outpost_probe_at = now + 4.0
+                sidebar_crop = self._grabber.grab_region(
+                    window.client_rect, regions["outpost_sidebar"]
+                )
+                probed, probed_res = self._ocr_engine.read_outpost_sidebar(sidebar_crop)
+                if probed is not None and (
+                    probed.outpost_under_attack
+                    or (probed.level is not None and probed.current_xp is not None)
+                ):
+                    outpost_reading = probed
+                    raw_texts["outpost_sidebar"] = probed_res.text
 
         if self._loot_watch_thread is None:
             manual_trigger = self._manual_loot_event.is_set()
