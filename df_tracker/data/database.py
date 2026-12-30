@@ -644,6 +644,11 @@ class Database:
             "SELECT * FROM price_cache WHERE item_name = ? AND trade_zone = ?",
             (item_name, trade_zone),
         ).fetchone()
+        if row is None:
+            row = self._conn.execute(
+                "SELECT * FROM price_cache WHERE LOWER(item_name) = LOWER(?) AND trade_zone = ? LIMIT 1",
+                (item_name, trade_zone),
+            ).fetchone()
         return self._row_to_price_cache(row) if row is not None else None
 
     def get_price_cache_summary(

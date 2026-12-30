@@ -1,6 +1,6 @@
 {
   "source": "deadfrontier.fandom.com + df1_consumables",
-  "item_count": 668,
+  "item_count": 671,
   "items": [
     {
       "name": ".32 Handgun Ammo",
@@ -7576,6 +7576,36 @@
       "dismantle_yields": {
         "Uncommon Cloth Scrap": 1
       }
+    },
+    {
+      "name": "Christmas Stocking",
+      "normalized_name": "christmasstocking",
+      "category": "misc",
+      "scrap_value": 0,
+      "enhance_price": null,
+      "non_transferable": false,
+      "page": "misc",
+      "dismantle_yields": {}
+    },
+    {
+      "name": "Doll",
+      "normalized_name": "doll",
+      "category": "misc",
+      "scrap_value": 0,
+      "enhance_price": null,
+      "non_transferable": false,
+      "page": "misc",
+      "dismantle_yields": {}
+    },
+    {
+      "name": "Teddy Bear",
+      "normalized_name": "teddybear",
+      "category": "misc",
+      "scrap_value": 0,
+      "enhance_price": null,
+      "non_transferable": false,
+      "page": "misc",
+      "dismantle_yields": {}
     }
   ]
 }

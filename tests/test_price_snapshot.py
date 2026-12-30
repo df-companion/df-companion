@@ -63,6 +63,25 @@ def test_get_price_cache_summary_filters_by_zone(tmp_path):
         assert db.get_price_cache_summary() == (3, 3_000.0)
 
 
+def test_get_price_cache_falls_back_to_case_insensitive_lookup(tmp_path):
+    with Database(tmp_path / "case.db") as db:
+        db.upsert_price_cache(
+            PriceCacheRecord(
+                item_name="Doll",
+                trade_zone="Outpost Zone",
+                market_price=1500,
+                min_price=1500,
+                avg_price=1600,
+                sample_count=3,
+                updated_at=2_000.0,
+            )
+        )
+        found = db.get_price_cache("DOLL", "Outpost Zone")
+        assert found is not None
+        assert found.item_name == "Doll"
+        assert found.market_price == 1500
+
+
 def test_sync_zone_force_bypasses_saved_etag(tmp_path):
     seen_etags: list[str | None] = []
     body = _make_snapshot_bytes()

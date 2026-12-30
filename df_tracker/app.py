@@ -942,6 +942,7 @@ class DFTrackerApp(QObject):
                 self.session_engine.to_session_record(
                     ended_at=ts, tag=self._run_tag, session_id=sid, snapshot=snap
                 ),
+                session_cash_per_hour=total_money_hr,
                 loot_scrap_total=val.scrap_total,
                 loot_market_total=val.market_sell_total,
             )

@@ -513,3 +513,16 @@ def test_xp_banked_past_the_next_level_is_read_from_hud_and_sidebar() -> None:
     sidebar = parse_outpost_sidebar("Level 184\n21,521,300 / 7,000,000")
     assert sidebar is not None
     assert (sidebar.current_xp, sidebar.target_xp) == (21_521_300, 7_000_000)
+
+
+def test_parse_loot_popup_supports_comma_quantities_and_cash_found_header() -> None:
+    ammo = parse_loot_popup("ITEM FOUND\n55 HANDGUN BULLETS [1,559]\nYES [E]")
+    assert ammo is not None
+    assert ammo.kind == LootKind.ITEM
+    assert ammo.item_name == "55 HANDGUN BULLETS"
+    assert ammo.quantity == 1559
+
+    cash = parse_loot_popup("CASH FOUND\n$2,148\nWill you take it?\nYES [E]")
+    assert cash is not None
+    assert cash.kind == LootKind.CASH
+    assert cash.cash_amount == 2148

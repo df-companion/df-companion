@@ -309,3 +309,26 @@ def test_item_catalog_aliases_bullets_ammo_swap_and_edge_cases(tmp_path):
         assert catalog.remove_alias("Ghost Item") is False
 
 
+def test_valuation_resolves_comma_qty_ammo_and_seasonal_items():
+    from df_tracker.core.valuation import ValuationEngine
+    from df_tracker.data.item_catalog import ItemCatalog
+
+    catalog = ItemCatalog()
+    engine = ValuationEngine(
+        catalog=catalog,
+        price_lookup=lambda name: {".55 Handgun Ammo": 9, "Christmas Stocking": 45000}.get(name),
+    )
+
+    ammo = engine.add_raw_loot("ITEM FOUND\n55 HANDGUN BULLETS [1,559]\nYES [E]")
+    assert ammo is not None
+    assert ammo.item_name == ".55 Handgun Ammo"
+    assert ammo.quantity == 1559
+    assert ammo.scrap_value > 0
+    assert ammo.market_value == 1559 * 9
+
+    stocking = engine.add_raw_loot("ITEM FOUND\nCHRISTMAS STOCKING\nYES [E]")
+    assert stocking is not None
+    assert stocking.item_name == "Christmas Stocking"
+    assert stocking.market_value == 45000
+
+
