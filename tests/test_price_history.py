@@ -224,3 +224,39 @@ def test_price_history_chart_widget_and_market_tab() -> None:
         assert selected[-1] == ("AA-12", "7d")
     finally:
         dash.close()
+
+
+def test_market_search_filter_clears_stale_selection_and_allows_clicking_result() -> None:
+    _ensure_qapp()
+    dash = DashboardWindow()
+    try:
+        selected: list[tuple[str, str]] = []
+        dash.market_item_selected.connect(lambda name, rk: selected.append((name, rk)))
+        dash.set_market_items(
+            [
+                ("Chain Revolver", 65_000_000, "pistol"),
+                ("Volatile Hide", 1_379_997, "misc"),
+            ],
+            distinct_history_items=2,
+            total_points=4,
+        )
+        dash.market_items_table.selectRow(0)
+        assert selected[-1] == ("Chain Revolver", "all")
+
+        dash.market_search_input.setText("vola")
+        assert dash.market_items_table.rowCount() == 1
+        assert dash.market_items_table.currentRow() == -1
+        assert dash.market_items_table.selectedItems() == []
+
+        dash.market_items_table.cellClicked.emit(0, 0)
+        assert selected[-1] == ("Volatile Hide", "all")
+        selected.clear()
+        dash.market_items_table.cellClicked.emit(0, 0)
+        assert selected == [("Volatile Hide", "all")]
+
+        selected.clear()
+        dash.market_search_input.returnPressed.emit()
+        assert selected == [("Volatile Hide", "all")]
+        assert dash.market_items_table.currentRow() == 0
+    finally:
+        dash.close()

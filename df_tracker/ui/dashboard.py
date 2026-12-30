@@ -1054,6 +1054,9 @@ class DashboardWindow(QMainWindow):
         self.market_search_input = QLineEdit(left_pane)
         self.market_search_input.setPlaceholderText("Search items...")
         self.market_search_input.textChanged.connect(self._filter_market_items)
+        self.market_search_input.returnPressed.connect(
+            self._select_first_filtered_market_item
+        )
         left_layout.addWidget(self.market_search_input)
 
         self.market_category_combo = QComboBox(left_pane)
@@ -1083,6 +1086,9 @@ class DashboardWindow(QMainWindow):
         self.market_items_table.setColumnWidth(1, 92)
         self.market_items_table.itemSelectionChanged.connect(
             self._on_market_table_selection_changed
+        )
+        self.market_items_table.cellClicked.connect(
+            self._on_market_table_cell_clicked
         )
         left_layout.addWidget(self.market_items_table, stretch=1)
 
@@ -1215,6 +1221,8 @@ class DashboardWindow(QMainWindow):
 
         self._market_populating = True
         try:
+            self.market_items_table.clearSelection()
+            self.market_items_table.setCurrentCell(-1, -1)
             self.market_items_table.setRowCount(len(filtered))
             selected_row = -1
             for idx, (name, min_price, _cat) in enumerate(filtered):
@@ -1240,6 +1248,27 @@ class DashboardWindow(QMainWindow):
             return
         item_name = self._market_filtered_items[row][0]
         self._market_selected_item = item_name
+        self.market_item_selected.emit(item_name, self._market_range_key)
+
+    def _on_market_table_cell_clicked(self, row: int, _col: int) -> None:
+        if self._market_populating:
+            return
+        if row < 0 or row >= len(self._market_filtered_items):
+            return
+        item_name = self._market_filtered_items[row][0]
+        self._market_selected_item = item_name
+        self.market_item_selected.emit(item_name, self._market_range_key)
+
+    def _select_first_filtered_market_item(self) -> None:
+        if not self._market_filtered_items:
+            return
+        item_name = self._market_filtered_items[0][0]
+        self._market_selected_item = item_name
+        self._market_populating = True
+        try:
+            self.market_items_table.selectRow(0)
+        finally:
+            self._market_populating = False
         self.market_item_selected.emit(item_name, self._market_range_key)
 
     def _set_market_range(self, range_key: str) -> None:
