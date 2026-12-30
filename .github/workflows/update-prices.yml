@@ -1,0 +1,52 @@
+name: Update Price Snapshot
+
+on:
+  schedule:
+    - cron: "*/30 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: update-prices
+  cancel-in-progress: false
+
+jobs:
+  update-prices:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: main
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.11"
+
+      - name: Fetch existing snapshot from prices branch if present
+        run: |
+          mkdir -p snapshots
+          git fetch origin prices || true
+          git show origin/prices:snapshots/outpost-zone.json.gz > snapshots/outpost-zone.json.gz 2>/dev/null || rm -f snapshots/outpost-zone.json.gz
+
+      - name: Poll DFProfiler politely and build snapshot
+        run: python scripts/build_price_snapshot.py --zone "Outpost Zone" --out snapshots/outpost-zone.json.gz --delay 12.0 --max-categories 6
+
+      - name: Publish snapshot to prices branch
+        run: |
+          if [ ! -f snapshots/outpost-zone.json.gz ]; then exit 0; fi
+          mv snapshots/outpost-zone.json.gz /tmp/outpost-zone.json.gz
+          rm -rf snapshots
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          if git show-ref --verify --quiet refs/remotes/origin/prices; then
+            git checkout -B prices origin/prices
+          else
+            git checkout --orphan prices
+            git rm -rf . >/dev/null 2>&1 || true
+          fi
+          mkdir -p snapshots
+          cp /tmp/outpost-zone.json.gz snapshots/outpost-zone.json.gz
+          git add snapshots/outpost-zone.json.gz
+          git diff --cached --quiet || (git commit -m "Update Outpost Zone price snapshot" && git push origin prices)

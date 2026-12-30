@@ -1,0 +1,979 @@
+from __future__ import annotations
+
+import csv
+from dataclasses import replace
+import json
+from pathlib import Path
+import sqlite3
+import time
+from typing import Any, Iterable, Optional, Union
+
+from df_tracker.core.models import (
+    LootEventRecord,
+    OcrAliasRecord,
+    PriceCacheRecord,
+    SampleRecord,
+    SessionRecord,
+    TimerRecord,
+)
+
+SCHEMA_SQL = """
+CREATE TABLE IF NOT EXISTS sessions (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    started_at REAL NOT NULL,
+    ended_at REAL,
+    active_seconds REAL NOT NULL DEFAULT 0.0,
+    tag TEXT NOT NULL DEFAULT '',
+    notes TEXT NOT NULL DEFAULT '',
+    start_level INTEGER,
+    end_level INTEGER,
+    xp_gained INTEGER NOT NULL DEFAULT 0,
+    xp_lost INTEGER NOT NULL DEFAULT 0,
+    net_xp INTEGER NOT NULL DEFAULT 0,
+    deaths INTEGER NOT NULL DEFAULT 0,
+    level_ups INTEGER NOT NULL DEFAULT 0,
+    boost_multiplier REAL NOT NULL DEFAULT 1.0,
+    session_xp_per_hour REAL NOT NULL DEFAULT 0.0,
+    base_xp_per_hour REAL NOT NULL DEFAULT 0.0,
+    cash_gained INTEGER NOT NULL DEFAULT 0,
+    session_cash_per_hour REAL NOT NULL DEFAULT 0.0,
+    loot_scrap_total INTEGER NOT NULL DEFAULT 0,
+    loot_market_total INTEGER NOT NULL DEFAULT 0
+);
+
+CREATE TABLE IF NOT EXISTS samples (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    session_id INTEGER NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+    timestamp REAL NOT NULL,
+    active_seconds REAL NOT NULL DEFAULT 0.0,
+    level INTEGER,
+    current_xp INTEGER,
+    target_xp INTEGER,
+    xp_gained INTEGER NOT NULL DEFAULT 0,
+    xp_lost INTEGER NOT NULL DEFAULT 0,
+    net_xp INTEGER NOT NULL DEFAULT 0,
+    session_xp_per_hour REAL NOT NULL DEFAULT 0.0,
+    rolling_xp_per_hour REAL NOT NULL DEFAULT 0.0,
+    cash INTEGER,
+    cash_gained INTEGER NOT NULL DEFAULT 0,
+    session_cash_per_hour REAL NOT NULL DEFAULT 0.0,
+    rolling_cash_per_hour REAL NOT NULL DEFAULT 0.0
+);
+
+CREATE INDEX IF NOT EXISTS idx_samples_session_ts
+    ON samples (session_id, timestamp);
+
+CREATE TABLE IF NOT EXISTS loot_events (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    session_id INTEGER NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+    timestamp REAL NOT NULL,
+    raw_ocr_text TEXT NOT NULL DEFAULT '',
+    item_name TEXT NOT NULL,
+    kind TEXT NOT NULL DEFAULT 'item',
+    quantity INTEGER NOT NULL DEFAULT 1,
+    cash_value INTEGER NOT NULL DEFAULT 0,
+    scrap_value INTEGER NOT NULL DEFAULT 0,
+    market_value INTEGER NOT NULL DEFAULT 0,
+    best_action TEXT NOT NULL DEFAULT '',
+    confidence REAL NOT NULL DEFAULT 1.0,
+    crop_path TEXT NOT NULL DEFAULT '',
+    corrected INTEGER NOT NULL DEFAULT 0
+);
+
+CREATE INDEX IF NOT EXISTS idx_loot_events_session_ts
+    ON loot_events (session_id, timestamp);
+
+CREATE TABLE IF NOT EXISTS price_cache (
+    item_name TEXT NOT NULL,
+    trade_zone TEXT NOT NULL DEFAULT 'Global',
+    market_price INTEGER NOT NULL,
+    min_price INTEGER,
+    avg_price INTEGER,
+    sample_count INTEGER NOT NULL DEFAULT 0,
+    updated_at REAL NOT NULL,
+    PRIMARY KEY (item_name, trade_zone)
+);
+
+CREATE TABLE IF NOT EXISTS ocr_aliases (
+    raw_text TEXT PRIMARY KEY,
+    canonical_name TEXT NOT NULL,
+    created_at REAL NOT NULL,
+    updated_at REAL NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS timers (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    name TEXT NOT NULL,
+    category TEXT NOT NULL DEFAULT 'custom',
+    duration_seconds REAL NOT NULL,
+    started_at REAL NOT NULL,
+    expires_at REAL NOT NULL,
+    is_active INTEGER NOT NULL DEFAULT 1,
+    alerted_5m INTEGER NOT NULL DEFAULT 0,
+    alerted_1m INTEGER NOT NULL DEFAULT 0,
+    alerted_expired INTEGER NOT NULL DEFAULT 0
+);
+
+CREATE TABLE IF NOT EXISTS settings (
+    key TEXT PRIMARY KEY,
+    value TEXT NOT NULL,
+    updated_at REAL NOT NULL
+);
+"""
+
+
+class Database:
+    def __init__(self, db_path: Union[Path, str] = ":memory:") -> None:
+        self.db_path: Union[Path, str] = (
+            Path(db_path) if db_path != ":memory:" else ":memory:"
+        )
+        if isinstance(self.db_path, Path):
+            self.db_path.parent.mkdir(parents=True, exist_ok=True)
+        self._conn = sqlite3.connect(str(self.db_path))
+        self._conn.row_factory = sqlite3.Row
+        self._conn.execute("PRAGMA foreign_keys = ON")
+        if self.db_path != ":memory:":
+            self._conn.execute("PRAGMA journal_mode = WAL")
+            self._conn.execute("PRAGMA synchronous = NORMAL")
+            self._conn.execute("PRAGMA temp_store = MEMORY")
+            self._conn.execute("PRAGMA cache_size = -8000")
+        self._init_schema()
+
+    def _init_schema(self) -> None:
+        with self._conn:
+            self._conn.executescript(SCHEMA_SQL)
+
+    def close(self) -> None:
+        self._conn.close()
+
+    def __enter__(self) -> Database:
+        return self
+
+    def __exit__(self, exc_type, exc_val, exc_tb) -> None:
+        self.close()
+
+    @staticmethod
+    def _row_to_session(row: sqlite3.Row) -> SessionRecord:
+        return SessionRecord(
+            id=row["id"],
+            started_at=row["started_at"],
+            ended_at=row["ended_at"],
+            active_seconds=row["active_seconds"],
+            tag=row["tag"],
+            notes=row["notes"],
+            start_level=row["start_level"],
+            end_level=row["end_level"],
+            xp_gained=row["xp_gained"],
+            xp_lost=row["xp_lost"],
+            net_xp=row["net_xp"],
+            deaths=row["deaths"],
+            level_ups=row["level_ups"],
+            boost_multiplier=row["boost_multiplier"],
+            session_xp_per_hour=row["session_xp_per_hour"],
+            base_xp_per_hour=row["base_xp_per_hour"],
+            cash_gained=row["cash_gained"],
+            session_cash_per_hour=row["session_cash_per_hour"],
+            loot_scrap_total=row["loot_scrap_total"],
+            loot_market_total=row["loot_market_total"],
+        )
+
+    def create_session(self, session: SessionRecord) -> SessionRecord:
+        with self._conn:
+            cursor = self._conn.execute(
+                """
+                INSERT INTO sessions (
+                    started_at, ended_at, active_seconds, tag, notes,
+                    start_level, end_level, xp_gained, xp_lost, net_xp,
+                    deaths, level_ups, boost_multiplier,
+                    session_xp_per_hour, base_xp_per_hour,
+                    cash_gained, session_cash_per_hour,
+                    loot_scrap_total, loot_market_total
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    session.started_at,
+                    session.ended_at,
+                    session.active_seconds,
+                    session.tag,
+                    session.notes,
+                    session.start_level,
+                    session.end_level,
+                    session.xp_gained,
+                    session.xp_lost,
+                    session.net_xp,
+                    session.deaths,
+                    session.level_ups,
+                    session.boost_multiplier,
+                    session.session_xp_per_hour,
+                    session.base_xp_per_hour,
+                    session.cash_gained,
+                    session.session_cash_per_hour,
+                    session.loot_scrap_total,
+                    session.loot_market_total,
+                ),
+            )
+            return replace(session, id=cursor.lastrowid)
+
+    def get_session(self, session_id: int) -> Optional[SessionRecord]:
+        row = self._conn.execute(
+            "SELECT * FROM sessions WHERE id = ?", (session_id,)
+        ).fetchone()
+        return self._row_to_session(row) if row is not None else None
+
+    def list_sessions(
+        self, limit: Optional[int] = None, tag: Optional[str] = None
+    ) -> list[SessionRecord]:
+        sql = "SELECT * FROM sessions"
+        params: list[object] = []
+        if tag is not None:
+            sql += " WHERE tag = ?"
+            params.append(tag)
+        sql += " ORDER BY started_at DESC, id DESC"
+        if limit is not None:
+            sql += " LIMIT ?"
+            params.append(limit)
+        rows = self._conn.execute(sql, params).fetchall()
+        return [self._row_to_session(row) for row in rows]
+
+    def update_session(self, session: SessionRecord) -> bool:
+        if session.id is None:
+            raise ValueError("Cannot update SessionRecord without id")
+        with self._conn:
+            cursor = self._conn.execute(
+                """
+                UPDATE sessions SET
+                    started_at = ?, ended_at = ?, active_seconds = ?,
+                    tag = ?, notes = ?, start_level = ?, end_level = ?,
+                    xp_gained = ?, xp_lost = ?, net_xp = ?,
+                    deaths = ?, level_ups = ?, boost_multiplier = ?,
+                    session_xp_per_hour = ?, base_xp_per_hour = ?,
+                    cash_gained = ?, session_cash_per_hour = ?,
+                    loot_scrap_total = ?, loot_market_total = ?
+                WHERE id = ?
+                """,
+                (
+                    session.started_at,
+                    session.ended_at,
+                    session.active_seconds,
+                    session.tag,
+                    session.notes,
+                    session.start_level,
+                    session.end_level,
+                    session.xp_gained,
+                    session.xp_lost,
+                    session.net_xp,
+                    session.deaths,
+                    session.level_ups,
+                    session.boost_multiplier,
+                    session.session_xp_per_hour,
+                    session.base_xp_per_hour,
+                    session.cash_gained,
+                    session.session_cash_per_hour,
+                    session.loot_scrap_total,
+                    session.loot_market_total,
+                    session.id,
+                ),
+            )
+            return cursor.rowcount > 0
+
+    def delete_session(self, session_id: int) -> bool:
+        with self._conn:
+            cursor = self._conn.execute(
+                "DELETE FROM sessions WHERE id = ?", (session_id,)
+            )
+            return cursor.rowcount > 0
+
+    @staticmethod
+    def _row_to_sample(row: sqlite3.Row) -> SampleRecord:
+        return SampleRecord(
+            id=row["id"],
+            session_id=row["session_id"],
+            timestamp=row["timestamp"],
+            active_seconds=row["active_seconds"],
+            level=row["level"],
+            current_xp=row["current_xp"],
+            target_xp=row["target_xp"],
+            xp_gained=row["xp_gained"],
+            xp_lost=row["xp_lost"],
+            net_xp=row["net_xp"],
+            session_xp_per_hour=row["session_xp_per_hour"],
+            rolling_xp_per_hour=row["rolling_xp_per_hour"],
+            cash=row["cash"],
+            cash_gained=row["cash_gained"],
+            session_cash_per_hour=row["session_cash_per_hour"],
+            rolling_cash_per_hour=row["rolling_cash_per_hour"],
+        )
+
+    def save_sample_and_session(
+        self, sample: SampleRecord, session: SessionRecord
+    ) -> SampleRecord:
+        if session.id is None:
+            raise ValueError("Cannot update SessionRecord without id")
+        with self._conn:
+            cursor = self._conn.execute(
+                """
+                INSERT INTO samples (
+                    session_id, timestamp, active_seconds,
+                    level, current_xp, target_xp,
+                    xp_gained, xp_lost, net_xp,
+                    session_xp_per_hour, rolling_xp_per_hour,
+                    cash, cash_gained,
+                    session_cash_per_hour, rolling_cash_per_hour
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    sample.session_id,
+                    sample.timestamp,
+                    sample.active_seconds,
+                    sample.level,
+                    sample.current_xp,
+                    sample.target_xp,
+                    sample.xp_gained,
+                    sample.xp_lost,
+                    sample.net_xp,
+                    sample.session_xp_per_hour,
+                    sample.rolling_xp_per_hour,
+                    sample.cash,
+                    sample.cash_gained,
+                    sample.session_cash_per_hour,
+                    sample.rolling_cash_per_hour,
+                ),
+            )
+            self._conn.execute(
+                """
+                UPDATE sessions SET
+                    started_at = ?, ended_at = ?, active_seconds = ?,
+                    tag = ?, notes = ?, start_level = ?, end_level = ?,
+                    xp_gained = ?, xp_lost = ?, net_xp = ?,
+                    deaths = ?, level_ups = ?, boost_multiplier = ?,
+                    session_xp_per_hour = ?, base_xp_per_hour = ?,
+                    cash_gained = ?, session_cash_per_hour = ?,
+                    loot_scrap_total = ?, loot_market_total = ?
+                WHERE id = ?
+                """,
+                (
+                    session.started_at,
+                    session.ended_at,
+                    session.active_seconds,
+                    session.tag,
+                    session.notes,
+                    session.start_level,
+                    session.end_level,
+                    session.xp_gained,
+                    session.xp_lost,
+                    session.net_xp,
+                    session.deaths,
+                    session.level_ups,
+                    session.boost_multiplier,
+                    session.session_xp_per_hour,
+                    session.base_xp_per_hour,
+                    session.cash_gained,
+                    session.session_cash_per_hour,
+                    session.loot_scrap_total,
+                    session.loot_market_total,
+                    session.id,
+                ),
+            )
+            return replace(sample, id=cursor.lastrowid)
+
+    def add_sample(self, sample: SampleRecord) -> SampleRecord:
+        with self._conn:
+            cursor = self._conn.execute(
+                """
+                INSERT INTO samples (
+                    session_id, timestamp, active_seconds,
+                    level, current_xp, target_xp,
+                    xp_gained, xp_lost, net_xp,
+                    session_xp_per_hour, rolling_xp_per_hour,
+                    cash, cash_gained,
+                    session_cash_per_hour, rolling_cash_per_hour
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    sample.session_id,
+                    sample.timestamp,
+                    sample.active_seconds,
+                    sample.level,
+                    sample.current_xp,
+                    sample.target_xp,
+                    sample.xp_gained,
+                    sample.xp_lost,
+                    sample.net_xp,
+                    sample.session_xp_per_hour,
+                    sample.rolling_xp_per_hour,
+                    sample.cash,
+                    sample.cash_gained,
+                    sample.session_cash_per_hour,
+                    sample.rolling_cash_per_hour,
+                ),
+            )
+            return replace(sample, id=cursor.lastrowid)
+
+    def get_sample(self, sample_id: int) -> Optional[SampleRecord]:
+        row = self._conn.execute(
+            "SELECT * FROM samples WHERE id = ?", (sample_id,)
+        ).fetchone()
+        return self._row_to_sample(row) if row is not None else None
+
+    def list_samples(self, session_id: int) -> list[SampleRecord]:
+        rows = self._conn.execute(
+            "SELECT * FROM samples WHERE session_id = ? ORDER BY timestamp ASC, id ASC",
+            (session_id,),
+        ).fetchall()
+        return [self._row_to_sample(row) for row in rows]
+
+    def update_sample(self, sample: SampleRecord) -> bool:
+        if sample.id is None:
+            raise ValueError("Cannot update SampleRecord without id")
+        with self._conn:
+            cursor = self._conn.execute(
+                """
+                UPDATE samples SET
+                    session_id = ?, timestamp = ?, active_seconds = ?,
+                    level = ?, current_xp = ?, target_xp = ?,
+                    xp_gained = ?, xp_lost = ?, net_xp = ?,
+                    session_xp_per_hour = ?, rolling_xp_per_hour = ?,
+                    cash = ?, cash_gained = ?,
+                    session_cash_per_hour = ?, rolling_cash_per_hour = ?
+                WHERE id = ?
+                """,
+                (
+                    sample.session_id,
+                    sample.timestamp,
+                    sample.active_seconds,
+                    sample.level,
+                    sample.current_xp,
+                    sample.target_xp,
+                    sample.xp_gained,
+                    sample.xp_lost,
+                    sample.net_xp,
+                    sample.session_xp_per_hour,
+                    sample.rolling_xp_per_hour,
+                    sample.cash,
+                    sample.cash_gained,
+                    sample.session_cash_per_hour,
+                    sample.rolling_cash_per_hour,
+                    sample.id,
+                ),
+            )
+            return cursor.rowcount > 0
+
+    def delete_sample(self, sample_id: int) -> bool:
+        with self._conn:
+            cursor = self._conn.execute(
+                "DELETE FROM samples WHERE id = ?", (sample_id,)
+            )
+            return cursor.rowcount > 0
+
+    @staticmethod
+    def _row_to_loot_event(row: sqlite3.Row) -> LootEventRecord:
+        return LootEventRecord(
+            id=row["id"],
+            session_id=row["session_id"],
+            timestamp=row["timestamp"],
+            raw_ocr_text=row["raw_ocr_text"],
+            item_name=row["item_name"],
+            kind=row["kind"],
+            quantity=row["quantity"],
+            cash_value=row["cash_value"],
+            scrap_value=row["scrap_value"],
+            market_value=row["market_value"],
+            best_action=row["best_action"],
+            confidence=row["confidence"],
+            crop_path=row["crop_path"],
+            corrected=bool(row["corrected"]),
+        )
+
+    def add_loot_event(self, event: LootEventRecord) -> LootEventRecord:
+        with self._conn:
+            cursor = self._conn.execute(
+                """
+                INSERT INTO loot_events (
+                    session_id, timestamp, raw_ocr_text, item_name, kind,
+                    quantity, cash_value, scrap_value, market_value,
+                    best_action, confidence, crop_path, corrected
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    event.session_id,
+                    event.timestamp,
+                    event.raw_ocr_text,
+                    event.item_name,
+                    event.kind,
+                    event.quantity,
+                    event.cash_value,
+                    event.scrap_value,
+                    event.market_value,
+                    event.best_action,
+                    event.confidence,
+                    event.crop_path,
+                    int(event.corrected),
+                ),
+            )
+            return replace(event, id=cursor.lastrowid)
+
+    def get_loot_event(self, event_id: int) -> Optional[LootEventRecord]:
+        row = self._conn.execute(
+            "SELECT * FROM loot_events WHERE id = ?", (event_id,)
+        ).fetchone()
+        return self._row_to_loot_event(row) if row is not None else None
+
+    def list_loot_events(self, session_id: int) -> list[LootEventRecord]:
+        rows = self._conn.execute(
+            "SELECT * FROM loot_events WHERE session_id = ? ORDER BY timestamp ASC, id ASC",
+            (session_id,),
+        ).fetchall()
+        return [self._row_to_loot_event(row) for row in rows]
+
+    def update_loot_event(self, event: LootEventRecord) -> bool:
+        if event.id is None:
+            raise ValueError("Cannot update LootEventRecord without id")
+        with self._conn:
+            cursor = self._conn.execute(
+                """
+                UPDATE loot_events SET
+                    session_id = ?, timestamp = ?, raw_ocr_text = ?,
+                    item_name = ?, kind = ?, quantity = ?,
+                    cash_value = ?, scrap_value = ?, market_value = ?,
+                    best_action = ?, confidence = ?, crop_path = ?,
+                    corrected = ?
+                WHERE id = ?
+                """,
+                (
+                    event.session_id,
+                    event.timestamp,
+                    event.raw_ocr_text,
+                    event.item_name,
+                    event.kind,
+                    event.quantity,
+                    event.cash_value,
+                    event.scrap_value,
+                    event.market_value,
+                    event.best_action,
+                    event.confidence,
+                    event.crop_path,
+                    int(event.corrected),
+                    event.id,
+                ),
+            )
+            return cursor.rowcount > 0
+
+    def delete_loot_event(self, event_id: int) -> bool:
+        with self._conn:
+            cursor = self._conn.execute(
+                "DELETE FROM loot_events WHERE id = ?", (event_id,)
+            )
+            return cursor.rowcount > 0
+
+    @staticmethod
+    def _row_to_price_cache(row: sqlite3.Row) -> PriceCacheRecord:
+        return PriceCacheRecord(
+            item_name=row["item_name"],
+            trade_zone=row["trade_zone"],
+            market_price=row["market_price"],
+            min_price=row["min_price"],
+            avg_price=row["avg_price"],
+            sample_count=row["sample_count"],
+            updated_at=row["updated_at"],
+        )
+
+    def bulk_upsert_price_cache(self, entries: Iterable[PriceCacheRecord]) -> int:
+        rows = [
+            (
+                entry.item_name,
+                entry.trade_zone,
+                entry.market_price,
+                entry.min_price,
+                entry.avg_price,
+                entry.sample_count,
+                entry.updated_at,
+            )
+            for entry in entries
+        ]
+        if not rows:
+            return 0
+        with self._conn:
+            self._conn.executemany(
+                """
+                INSERT INTO price_cache (
+                    item_name, trade_zone, market_price, min_price,
+                    avg_price, sample_count, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(item_name, trade_zone) DO UPDATE SET
+                    market_price = excluded.market_price,
+                    min_price = excluded.min_price,
+                    avg_price = excluded.avg_price,
+                    sample_count = excluded.sample_count,
+                    updated_at = excluded.updated_at
+                """,
+                rows,
+            )
+        return len(rows)
+
+    def upsert_price_cache(self, entry: PriceCacheRecord) -> PriceCacheRecord:
+        with self._conn:
+            self._conn.execute(
+                """
+                INSERT INTO price_cache (
+                    item_name, trade_zone, market_price, min_price,
+                    avg_price, sample_count, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(item_name, trade_zone) DO UPDATE SET
+                    market_price = excluded.market_price,
+                    min_price = excluded.min_price,
+                    avg_price = excluded.avg_price,
+                    sample_count = excluded.sample_count,
+                    updated_at = excluded.updated_at
+                """,
+                (
+                    entry.item_name,
+                    entry.trade_zone,
+                    entry.market_price,
+                    entry.min_price,
+                    entry.avg_price,
+                    entry.sample_count,
+                    entry.updated_at,
+                ),
+            )
+        return entry
+
+    def get_price_cache(
+        self, item_name: str, trade_zone: str = "Global"
+    ) -> Optional[PriceCacheRecord]:
+        row = self._conn.execute(
+            "SELECT * FROM price_cache WHERE item_name = ? AND trade_zone = ?",
+            (item_name, trade_zone),
+        ).fetchone()
+        return self._row_to_price_cache(row) if row is not None else None
+
+    def list_price_cache(
+        self, trade_zone: Optional[str] = None
+    ) -> list[PriceCacheRecord]:
+        if trade_zone is None:
+            rows = self._conn.execute(
+                "SELECT * FROM price_cache ORDER BY item_name ASC, trade_zone ASC"
+            ).fetchall()
+        else:
+            rows = self._conn.execute(
+                "SELECT * FROM price_cache WHERE trade_zone = ? ORDER BY item_name ASC",
+                (trade_zone,),
+            ).fetchall()
+        return [self._row_to_price_cache(row) for row in rows]
+
+    def delete_price_cache(self, item_name: str, trade_zone: str = "Global") -> bool:
+        with self._conn:
+            cursor = self._conn.execute(
+                "DELETE FROM price_cache WHERE item_name = ? AND trade_zone = ?",
+                (item_name, trade_zone),
+            )
+            return cursor.rowcount > 0
+
+    @staticmethod
+    def _row_to_ocr_alias(row: sqlite3.Row) -> OcrAliasRecord:
+        return OcrAliasRecord(
+            raw_text=row["raw_text"],
+            canonical_name=row["canonical_name"],
+            created_at=row["created_at"],
+            updated_at=row["updated_at"],
+        )
+
+    def upsert_ocr_alias(
+        self, raw_text: str, canonical_name: str, timestamp: Optional[float] = None
+    ) -> OcrAliasRecord:
+        now = time.time() if timestamp is None else float(timestamp)
+        with self._conn:
+            self._conn.execute(
+                """
+                INSERT INTO ocr_aliases (raw_text, canonical_name, created_at, updated_at)
+                VALUES (?, ?, ?, ?)
+                ON CONFLICT(raw_text) DO UPDATE SET
+                    canonical_name = excluded.canonical_name,
+                    updated_at = excluded.updated_at
+                """,
+                (raw_text, canonical_name, now, now),
+            )
+        record = self.get_ocr_alias(raw_text)
+        assert record is not None
+        return record
+
+    def get_ocr_alias(self, raw_text: str) -> Optional[OcrAliasRecord]:
+        row = self._conn.execute(
+            "SELECT * FROM ocr_aliases WHERE raw_text = ?", (raw_text,)
+        ).fetchone()
+        return self._row_to_ocr_alias(row) if row is not None else None
+
+    def list_ocr_aliases(self) -> list[OcrAliasRecord]:
+        rows = self._conn.execute(
+            "SELECT * FROM ocr_aliases ORDER BY raw_text ASC"
+        ).fetchall()
+        return [self._row_to_ocr_alias(row) for row in rows]
+
+    def delete_ocr_alias(self, raw_text: str) -> bool:
+        with self._conn:
+            cursor = self._conn.execute(
+                "DELETE FROM ocr_aliases WHERE raw_text = ?", (raw_text,)
+            )
+            return cursor.rowcount > 0
+
+    @staticmethod
+    def _row_to_timer(row: sqlite3.Row) -> TimerRecord:
+        return TimerRecord(
+            id=row["id"],
+            name=row["name"],
+            category=row["category"],
+            duration_seconds=row["duration_seconds"],
+            started_at=row["started_at"],
+            expires_at=row["expires_at"],
+            is_active=bool(row["is_active"]),
+            alerted_5m=bool(row["alerted_5m"]),
+            alerted_1m=bool(row["alerted_1m"]),
+            alerted_expired=bool(row["alerted_expired"]),
+        )
+
+    def create_timer(self, timer: TimerRecord) -> TimerRecord:
+        with self._conn:
+            cursor = self._conn.execute(
+                """
+                INSERT INTO timers (
+                    name, category, duration_seconds, started_at, expires_at,
+                    is_active, alerted_5m, alerted_1m, alerted_expired
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    timer.name,
+                    timer.category,
+                    timer.duration_seconds,
+                    timer.started_at,
+                    timer.expires_at,
+                    int(timer.is_active),
+                    int(timer.alerted_5m),
+                    int(timer.alerted_1m),
+                    int(timer.alerted_expired),
+                ),
+            )
+            return replace(timer, id=cursor.lastrowid)
+
+    def get_timer(self, timer_id: int) -> Optional[TimerRecord]:
+        row = self._conn.execute(
+            "SELECT * FROM timers WHERE id = ?", (timer_id,)
+        ).fetchone()
+        return self._row_to_timer(row) if row is not None else None
+
+    def list_timers(self, active_only: bool = False) -> list[TimerRecord]:
+        if active_only:
+            rows = self._conn.execute(
+                "SELECT * FROM timers WHERE is_active = 1 ORDER BY expires_at ASC, id ASC"
+            ).fetchall()
+        else:
+            rows = self._conn.execute(
+                "SELECT * FROM timers ORDER BY expires_at ASC, id ASC"
+            ).fetchall()
+        return [self._row_to_timer(row) for row in rows]
+
+    def update_timer(self, timer: TimerRecord) -> bool:
+        if timer.id is None:
+            raise ValueError("Cannot update TimerRecord without id")
+        with self._conn:
+            cursor = self._conn.execute(
+                """
+                UPDATE timers SET
+                    name = ?, category = ?, duration_seconds = ?,
+                    started_at = ?, expires_at = ?, is_active = ?,
+                    alerted_5m = ?, alerted_1m = ?, alerted_expired = ?
+                WHERE id = ?
+                """,
+                (
+                    timer.name,
+                    timer.category,
+                    timer.duration_seconds,
+                    timer.started_at,
+                    timer.expires_at,
+                    int(timer.is_active),
+                    int(timer.alerted_5m),
+                    int(timer.alerted_1m),
+                    int(timer.alerted_expired),
+                    timer.id,
+                ),
+            )
+            return cursor.rowcount > 0
+
+    def delete_timer(self, timer_id: int) -> bool:
+        with self._conn:
+            cursor = self._conn.execute(
+                "DELETE FROM timers WHERE id = ?", (timer_id,)
+            )
+            return cursor.rowcount > 0
+
+    def set_setting(
+        self, key: str, value: Any, timestamp: Optional[float] = None
+    ) -> None:
+        now = time.time() if timestamp is None else float(timestamp)
+        encoded = json.dumps(value)
+        with self._conn:
+            self._conn.execute(
+                """
+                INSERT INTO settings (key, value, updated_at)
+                VALUES (?, ?, ?)
+                ON CONFLICT(key) DO UPDATE SET
+                    value = excluded.value,
+                    updated_at = excluded.updated_at
+                """,
+                (key, encoded, now),
+            )
+
+    def get_setting(self, key: str, default: Any = None) -> Any:
+        row = self._conn.execute(
+            "SELECT value FROM settings WHERE key = ?", (key,)
+        ).fetchone()
+        if row is None:
+            return default
+        return json.loads(row["value"])
+
+    def list_settings(self) -> dict[str, Any]:
+        rows = self._conn.execute(
+            "SELECT key, value FROM settings ORDER BY key ASC"
+        ).fetchall()
+        return {row["key"]: json.loads(row["value"]) for row in rows}
+
+    def delete_setting(self, key: str) -> bool:
+        with self._conn:
+            cursor = self._conn.execute("DELETE FROM settings WHERE key = ?", (key,))
+            return cursor.rowcount > 0
+
+    def export_sessions_csv(
+        self,
+        output_path: Union[Path, str],
+        limit: Optional[int] = None,
+        tag: Optional[str] = None,
+    ) -> Path:
+        sessions = self.list_sessions(limit=limit, tag=tag)
+        return export_sessions_csv(output_path, sessions)
+
+    def export_loot_log_csv(
+        self, session_id: int, output_path: Union[Path, str]
+    ) -> Path:
+        events = self.list_loot_events(session_id)
+        return export_loot_log_csv(output_path, events)
+
+
+SESSION_CSV_HEADERS = [
+    "session_id",
+    "started_at",
+    "ended_at",
+    "active_seconds",
+    "tag",
+    "start_level",
+    "end_level",
+    "xp_gained",
+    "xp_lost",
+    "net_xp",
+    "deaths",
+    "level_ups",
+    "boost_multiplier",
+    "session_xp_per_hour",
+    "base_xp_per_hour",
+    "cash_gained",
+    "session_cash_per_hour",
+    "loot_scrap_total",
+    "loot_market_total",
+    "total_scrap_per_hour",
+    "total_market_per_hour",
+    "notes",
+]
+
+LOOT_CSV_HEADERS = [
+    "event_id",
+    "session_id",
+    "timestamp",
+    "kind",
+    "item_name",
+    "raw_ocr_text",
+    "quantity",
+    "cash_value",
+    "scrap_total",
+    "market_sell_total",
+    "best_action",
+    "confidence",
+    "corrected",
+    "crop_path",
+]
+
+
+def export_sessions_csv(
+    output_path: Union[Path, str], sessions: Iterable[SessionRecord]
+) -> Path:
+    path = Path(output_path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    # UTF-8 with BOM ensures Windows Excel opens DF Tracker exports cleanly.
+    with path.open("w", encoding="utf-8-sig", newline="") as handle:
+        writer = csv.DictWriter(handle, fieldnames=SESSION_CSV_HEADERS)
+        writer.writeheader()
+        for session in sessions:
+            active_hours = session.active_seconds / 3600.0 if session.active_seconds > 0 else 0.0
+            total_scrap_per_hour = (
+                (session.cash_gained + session.loot_scrap_total) / active_hours
+                if active_hours > 0.0
+                else 0.0
+            )
+            total_market_per_hour = (
+                (session.cash_gained + session.loot_market_total) / active_hours
+                if active_hours > 0.0
+                else 0.0
+            )
+            writer.writerow(
+                {
+                    "session_id": session.id if session.id is not None else "",
+                    "started_at": session.started_at,
+                    "ended_at": session.ended_at if session.ended_at is not None else "",
+                    "active_seconds": round(session.active_seconds, 2),
+                    "tag": session.tag,
+                    "start_level": session.start_level if session.start_level is not None else "",
+                    "end_level": session.end_level if session.end_level is not None else "",
+                    "xp_gained": session.xp_gained,
+                    "xp_lost": session.xp_lost,
+                    "net_xp": session.net_xp,
+                    "deaths": session.deaths,
+                    "level_ups": session.level_ups,
+                    "boost_multiplier": session.boost_multiplier,
+                    "session_xp_per_hour": round(session.session_xp_per_hour, 2),
+                    "base_xp_per_hour": round(session.base_xp_per_hour, 2),
+                    "cash_gained": session.cash_gained,
+                    "session_cash_per_hour": round(session.session_cash_per_hour, 2),
+                    "loot_scrap_total": session.loot_scrap_total,
+                    "loot_market_total": session.loot_market_total,
+                    "total_scrap_per_hour": round(total_scrap_per_hour, 2),
+                    "total_market_per_hour": round(total_market_per_hour, 2),
+                    "notes": session.notes,
+                }
+            )
+    return path
+
+
+def export_loot_log_csv(
+    output_path: Union[Path, str], events: Iterable[LootEventRecord]
+) -> Path:
+    path = Path(output_path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("w", encoding="utf-8-sig", newline="") as handle:
+        writer = csv.DictWriter(handle, fieldnames=LOOT_CSV_HEADERS)
+        writer.writeheader()
+        for event in events:
+            writer.writerow(
+                {
+                    "event_id": event.id if event.id is not None else "",
+                    "session_id": event.session_id,
+                    "timestamp": event.timestamp,
+                    "kind": event.kind,
+                    "item_name": event.item_name,
+                    "raw_ocr_text": event.raw_ocr_text,
+                    "quantity": event.quantity,
+                    "cash_value": event.cash_value,
+                    "scrap_total": event.scrap_value,
+                    "market_sell_total": event.market_value,
+                    "best_action": event.best_action,
+                    "confidence": event.confidence,
+                    "corrected": event.corrected,
+                    "crop_path": event.crop_path,
+                }
+            )
+    return path

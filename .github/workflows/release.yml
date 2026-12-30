@@ -1,0 +1,39 @@
+name: Release Portable Windows Build
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-release:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+      - name: Create venv and install dependencies
+        run: |
+          python -m venv .venv
+          .venv\Scripts\python.exe -m pip install --upgrade pip
+          .venv\Scripts\python.exe -m pip install -r requirements.txt pyinstaller
+      - name: Build portable Windows zip
+        shell: pwsh
+        run: |
+          $version = "${{ github.ref_name }}".TrimStart("v")
+          .\scripts\build_portable.ps1 -Version $version
+      - name: Smoke test portable executable
+        shell: pwsh
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: |
+          & ".\dist\DF Tracker\DF Tracker.exe" --smoke-test
+      - name: Upload release asset
+        uses: softprops/action-gh-release@v2
+        with:
+          files: release/DF-Tracker-*-win64-portable.zip
+          generate_release_notes: true

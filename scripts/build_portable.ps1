@@ -1,0 +1,57 @@
+param(
+    [string]$Version = "0.2.0"
+)
+$ErrorActionPreference = "Stop"
+
+$scriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
+$rootDir = Split-Path -Parent $scriptDir
+Set-Location $rootDir
+
+$py = Join-Path $rootDir ".venv\Scripts\python.exe"
+if (-not (Test-Path $py)) {
+    throw "Virtual environment Python not found at $py"
+}
+
+Write-Host "[DF Tracker] Ensuring icon exists..."
+$env:PYTHONPATH = $rootDir
+& $py "scripts\generate_icon.py"
+
+Write-Host "[DF Tracker] Building portable Windows bundle with PyInstaller..."
+& $py -m PyInstaller `
+    --noconfirm `
+    --clean `
+    --onedir `
+    --windowed `
+    --name "DF Tracker" `
+    --icon "df_tracker/ui/assets/df_tracker.ico" `
+    --add-data "df_tracker/ui/fonts/BebasNeue-Regular.ttf;df_tracker/ui/fonts" `
+    --add-data "df_tracker/ui/assets/df_tracker.ico;df_tracker/ui/assets" `
+    --add-data "df_tracker/data/df_items.json;df_tracker/data" `
+    --collect-data rapidocr_onnxruntime `
+    --collect-all onnxruntime `
+    run.py
+
+if ($LASTEXITCODE -ne 0) {
+    throw "PyInstaller build failed with exit code $LASTEXITCODE"
+}
+
+$distDir = Join-Path $rootDir "dist\DF Tracker"
+$scriptsOut = Join-Path $distDir "scripts"
+New-Item -ItemType Directory -Force -Path $scriptsOut | Out-Null
+
+Copy-Item (Join-Path $rootDir "install_desktop_shortcut.bat") $distDir -Force
+Copy-Item (Join-Path $rootDir "scripts\install_desktop_shortcut.ps1") $scriptsOut -Force
+Copy-Item (Join-Path $rootDir "README.md") $distDir -Force
+Copy-Item (Join-Path $rootDir "LICENSE") $distDir -Force
+Copy-Item (Join-Path $rootDir "CHANGELOG.md") $distDir -Force
+
+$releaseDir = Join-Path $rootDir "release"
+New-Item -ItemType Directory -Force -Path $releaseDir | Out-Null
+$zipPath = Join-Path $releaseDir "DF-Tracker-v$Version-win64-portable.zip"
+if (Test-Path $zipPath) {
+    Remove-Item $zipPath -Force
+}
+
+Write-Host "[DF Tracker] Creating portable zip: $zipPath"
+Compress-Archive -Path $distDir -DestinationPath $zipPath -CompressionLevel Optimal
+Write-Host "[DF Tracker] Done! Portable zip size: $([math]::Round((Get-Item $zipPath).Length / 1MB, 1)) MB"

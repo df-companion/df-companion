@@ -1,0 +1,285 @@
+from __future__ import annotations
+
+from difflib import SequenceMatcher
+import json
+from pathlib import Path
+import re
+from typing import Iterable, Optional, Protocol, Union
+
+from df_tracker.core.models import CatalogItem, CatalogMatch, OcrAliasRecord
+
+DEFAULT_CATALOG_PATH = Path(__file__).resolve().parent / "df_items.json"
+
+_NON_ALNUM_RE = re.compile(r"[^a-z0-9]+")
+_WHITESPACE_RE = re.compile(r"\s+")
+
+# DF1 bitmap font commonly confuses l/I/1 and O/0 in loot popups.
+_OCR_HOMOGLYPH_TABLE = str.maketrans({"l": "1", "i": "1", "o": "0"})
+
+
+class AliasStore(Protocol):
+    def upsert_ocr_alias(
+        self, raw_text: str, canonical_name: str, timestamp: Optional[float] = None
+    ) -> OcrAliasRecord: ...
+
+    def list_ocr_aliases(self) -> list[OcrAliasRecord]: ...
+
+    def delete_ocr_alias(self, raw_text: str) -> bool: ...
+
+
+def normalize_alias_key(text: str) -> str:
+    return _WHITESPACE_RE.sub(" ", text.strip()).casefold()
+
+
+def normalize_item_key(text: str) -> str:
+    return _NON_ALNUM_RE.sub("", text.strip().lower())
+
+
+def _ocr_fold(normalized_key: str) -> str:
+    return normalized_key.translate(_OCR_HOMOGLYPH_TABLE)
+
+
+def _levenshtein_distance(a: str, b: str) -> int:
+    if a == b:
+        return 0
+    if not a:
+        return len(b)
+    if not b:
+        return len(a)
+    prev = list(range(len(b) + 1))
+    for i, ch_a in enumerate(a, start=1):
+        curr = [i]
+        for j, ch_b in enumerate(b, start=1):
+            cost = 0 if ch_a == ch_b else 1
+            curr.append(min(curr[j - 1] + 1, prev[j] + 1, prev[j - 1] + cost))
+        prev = curr
+    return prev[-1]
+
+
+class ItemCatalog:
+    def __init__(
+        self,
+        items: Optional[Iterable[CatalogItem]] = None,
+        catalog_path: Optional[Union[Path, str]] = None,
+        db: Optional[AliasStore] = None,
+        fuzzy_threshold: float = 0.80,
+    ) -> None:
+        self._db = db
+        self._fuzzy_threshold = float(fuzzy_threshold)
+        self._items: list[CatalogItem] = []
+        self._by_normalized: dict[str, CatalogItem] = {}
+        self._by_ocr_folded: dict[str, list[CatalogItem]] = {}
+        self._aliases: dict[str, str] = {}
+
+        loaded_items = (
+            list(items)
+            if items is not None
+            else self._load_items_from_json(
+                Path(catalog_path) if catalog_path is not None else DEFAULT_CATALOG_PATH
+            )
+        )
+        for item in loaded_items:
+            self._index_item(item)
+
+        if self._db is not None:
+            self.reload_aliases()
+
+    @staticmethod
+    def _load_items_from_json(path: Path) -> list[CatalogItem]:
+        payload = json.loads(path.read_text(encoding="utf-8"))
+        raw_items = payload.get("items", payload) if isinstance(payload, dict) else payload
+        result: list[CatalogItem] = []
+        for entry in raw_items:
+            name = str(entry["name"]).strip()
+            norm = str(entry.get("normalized_name") or normalize_item_key(name))
+            result.append(
+                CatalogItem(
+                    name=name,
+                    normalized_name=norm,
+                    category=str(entry.get("category") or "misc"),
+                    scrap_value=int(entry.get("scrap_value") or 0),
+                    enhance_price=(
+                        int(entry["enhance_price"])
+                        if entry.get("enhance_price") is not None
+                        else None
+                    ),
+                    non_transferable=bool(entry.get("non_transferable", False)),
+                    page=str(entry.get("page") or ""),
+                )
+            )
+        return result
+
+    def _index_item(self, item: CatalogItem) -> None:
+        norm = item.normalized_name or normalize_item_key(item.name)
+        if not norm or norm in self._by_normalized:
+            return
+        indexed = (
+            item
+            if item.normalized_name == norm
+            else CatalogItem(
+                name=item.name,
+                normalized_name=norm,
+                category=item.category,
+                scrap_value=item.scrap_value,
+                enhance_price=item.enhance_price,
+                non_transferable=item.non_transferable,
+                page=item.page,
+            )
+        )
+        self._items.append(indexed)
+        self._by_normalized[norm] = indexed
+        folded = _ocr_fold(norm)
+        self._by_ocr_folded.setdefault(folded, []).append(indexed)
+
+    def __len__(self) -> int:
+        return len(self._items)
+
+    def all_items(self) -> list[CatalogItem]:
+        return list(self._items)
+
+    def get_item(self, name: str) -> Optional[CatalogItem]:
+        norm = normalize_item_key(name)
+        if not norm:
+            return None
+        return self._by_normalized.get(norm)
+
+    def reload_aliases(self) -> None:
+        self._aliases.clear()
+        if self._db is None:
+            return
+        for record in self._db.list_ocr_aliases():
+            alias_key = normalize_alias_key(record.raw_text)
+            if alias_key:
+                self._aliases[alias_key] = record.canonical_name
+
+    def learn_alias(
+        self, raw_text: str, canonical_name: str, timestamp: Optional[float] = None
+    ) -> str:
+        alias_key = normalize_alias_key(raw_text)
+        if not alias_key:
+            raise ValueError("Alias raw_text must not be empty")
+        cleaned_target = canonical_name.strip()
+        if not cleaned_target:
+            raise ValueError("Alias canonical_name must not be empty")
+
+        catalog_item = self.get_item(cleaned_target)
+        resolved_name = catalog_item.name if catalog_item is not None else cleaned_target
+        self._aliases[alias_key] = resolved_name
+        if self._db is not None:
+            self._db.upsert_ocr_alias(alias_key, resolved_name, timestamp=timestamp)
+        return resolved_name
+
+    def remove_alias(self, raw_text: str) -> bool:
+        alias_key = normalize_alias_key(raw_text)
+        removed = self._aliases.pop(alias_key, None) is not None
+        if self._db is not None:
+            removed = self._db.delete_ocr_alias(alias_key) or removed
+        return removed
+
+    def list_aliases(self) -> dict[str, str]:
+        return dict(self._aliases)
+
+    def match(self, raw_text: str) -> Optional[CatalogMatch]:
+        if not raw_text or not raw_text.strip():
+            return None
+
+        alias_key = normalize_alias_key(raw_text)
+        if alias_key in self._aliases:
+            target_name = self._aliases[alias_key]
+            target_item = self.get_item(target_name)
+            if target_item is None:
+                target_item = CatalogItem(
+                    name=target_name,
+                    normalized_name=normalize_item_key(target_name),
+                    category="unknown",
+                    scrap_value=0,
+                )
+            return CatalogMatch(
+                item=target_item,
+                match_type="alias",
+                confidence=1.0,
+                query=raw_text,
+            )
+
+        norm_key = normalize_item_key(raw_text)
+        if not norm_key or not any(ch.isalpha() for ch in norm_key):
+            return None
+
+        exact_item = self._by_normalized.get(norm_key)
+        if exact_item is None:
+            # In-game popups & DFProfiler say "Rifle/Handgun Bullets" while wiki catalog uses "Ammo".
+            if norm_key.endswith("bullets"):
+                exact_item = self._by_normalized.get(norm_key[:-7] + "ammo")
+            elif norm_key.endswith("ammo"):
+                exact_item = self._by_normalized.get(norm_key[:-4] + "bullets")
+        if exact_item is not None:
+            return CatalogMatch(
+                item=exact_item,
+                match_type="exact",
+                confidence=1.0,
+                query=raw_text,
+            )
+
+        folded_key = _ocr_fold(norm_key)
+        folded_candidates = self._by_ocr_folded.get(folded_key)
+        if folded_candidates:
+            best_item: Optional[CatalogItem] = None
+            best_raw_ratio = 0.0
+            for candidate in folded_candidates:
+                raw_ratio = SequenceMatcher(
+                    None, norm_key, candidate.normalized_name
+                ).ratio()
+                if raw_ratio > best_raw_ratio:
+                    best_raw_ratio = raw_ratio
+                    best_item = candidate
+            if best_item is not None and best_raw_ratio >= 0.65:
+                confidence = round(min(0.97, 0.80 + 0.17 * best_raw_ratio), 4)
+                return CatalogMatch(
+                    item=best_item,
+                    match_type="fuzzy",
+                    confidence=confidence,
+                    query=raw_text,
+                )
+
+        if len(norm_key) < 3:
+            return None
+
+        best_fuzzy: Optional[CatalogItem] = None
+        best_score = 0.0
+        query_len = len(norm_key)
+
+        for candidate in self._items:
+            cand_norm = candidate.normalized_name
+            cand_len = len(cand_norm)
+            shorter = min(query_len, cand_len)
+            longer = max(query_len, cand_len)
+            if shorter / longer < 0.65:
+                continue
+
+            raw_ratio = SequenceMatcher(None, norm_key, cand_norm).ratio()
+            if raw_ratio < 0.70:
+                continue
+
+            cand_folded = _ocr_fold(cand_norm)
+            folded_ratio = SequenceMatcher(None, folded_key, cand_folded).ratio()
+            score = max(raw_ratio, folded_ratio * 0.97)
+
+            if shorter <= 5:
+                if score < 0.82 or _levenshtein_distance(norm_key, cand_norm) > 1:
+                    continue
+            elif score < self._fuzzy_threshold:
+                continue
+
+            if score > best_score:
+                best_score = score
+                best_fuzzy = candidate
+
+        if best_fuzzy is not None:
+            return CatalogMatch(
+                item=best_fuzzy,
+                match_type="fuzzy",
+                confidence=round(min(0.99, best_score), 4),
+                query=raw_text,
+            )
+
+        return None

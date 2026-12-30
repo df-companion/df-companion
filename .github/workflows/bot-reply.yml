@@ -1,0 +1,55 @@
+name: Bot Reply
+
+on:
+  workflow_dispatch:
+    inputs:
+      issue_number:
+        description: "Issue or PR number to comment on"
+        required: true
+        type: string
+      body:
+        description: "Markdown comment body"
+        required: true
+        type: string
+      close:
+        description: "Close the issue after commenting"
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  issues: write
+  pull-requests: write
+
+jobs:
+  reply:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Post comment as github-actions[bot]
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const issueNumber = Number(context.payload.inputs.issue_number);
+            if (!Number.isInteger(issueNumber) || issueNumber <= 0) {
+              core.setFailed("Invalid issue_number");
+              return;
+            }
+            const body = String(context.payload.inputs.body || "").trim();
+            if (!body) {
+              core.setFailed("Comment body cannot be empty");
+              return;
+            }
+            await github.rest.issues.createComment({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              issue_number: issueNumber,
+              body,
+            });
+            if (String(context.payload.inputs.close) === "true") {
+              await github.rest.issues.update({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                issue_number: issueNumber,
+                state: "closed",
+              });
+            }
