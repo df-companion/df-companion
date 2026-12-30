@@ -203,3 +203,81 @@ class SpanTracer:
             encoding="utf-8",
         )
         return out
+
+    def slowest_trace_spans(self, max_traces: int = 10) -> list[SpanRecord]:
+        with self._lock:
+            if not self._spans or max_traces <= 0:
+                return []
+            groups: dict[str, list[SpanRecord]] = {}
+            for span in self._spans:
+                groups.setdefault(span.trace_id, []).append(span)
+            ranked = sorted(
+                groups.values(),
+                key=lambda items: max(s.end_ns for s in items) - min(s.start_ns for s in items),
+                reverse=True,
+            )
+            chosen: list[SpanRecord] = []
+            for items in ranked[:max_traces]:
+                chosen.extend(items)
+            chosen.sort(key=lambda s: s.start_ns)
+            return chosen
+
+    def save_slowest_traces_json(
+        self, path: str | Path, *, max_traces: int = 10
+    ) -> Path:
+        out = Path(path)
+        out.parent.mkdir(parents=True, exist_ok=True)
+        spans = self.slowest_trace_spans(max_traces=max_traces)
+        payload = {
+            "spans": [
+                {
+                    "trace_id": s.trace_id,
+                    "span_id": s.span_id,
+                    "parent_span_id": s.parent_span_id,
+                    "name": s.name,
+                    "category": s.category,
+                    "start_ns": s.start_ns,
+                    "end_ns": s.end_ns,
+                    "duration_ms": s.duration_ms,
+                    "thread_name": s.thread_name,
+                    "attributes": s.attributes,
+                    "status": s.status,
+                }
+                for s in spans
+            ]
+        }
+        out.write_text(json.dumps(payload, separators=(",", ":")), encoding="utf-8")
+        return out
+
+    def load_spans_json(self, path: str | Path) -> int:
+        src = Path(path)
+        if not src.exists():
+            return 0
+        try:
+            payload = json.loads(src.read_text(encoding="utf-8"))
+            raw_spans = payload.get("spans", []) if isinstance(payload, dict) else []
+            loaded: list[SpanRecord] = []
+            for item in raw_spans:
+                if not isinstance(item, dict):
+                    continue
+                loaded.append(
+                    SpanRecord(
+                        trace_id=str(item["trace_id"]),
+                        span_id=str(item["span_id"]),
+                        parent_span_id=item.get("parent_span_id"),
+                        name=str(item["name"]),
+                        category=str(item.get("category", "app")),
+                        start_ns=int(item["start_ns"]),
+                        end_ns=int(item["end_ns"]),
+                        duration_ms=float(item["duration_ms"]),
+                        thread_name=str(item.get("thread_name", "main")),
+                        attributes=dict(item.get("attributes") or {}),
+                        status=str(item.get("status", "OK")),
+                    )
+                )
+        except Exception:
+            return 0
+        if loaded:
+            with self._lock:
+                self._spans.extend(loaded)
+        return len(loaded)

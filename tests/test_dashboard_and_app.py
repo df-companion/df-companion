@@ -773,4 +773,30 @@ def test_app_loot_discard_decision_excludes_value_and_updates_verdict(
         qapp.processEvents()
 
 
+def test_app_persists_and_reloads_slow_traces_across_restart(
+    qapp: QApplication, tmp_path: Path
+) -> None:
+    from df_tracker.app import DFTrackerApp
+
+    db_path = tmp_path / "restart.db"
+    app1 = DFTrackerApp(db_path=db_path, enable_network=False, auto_start_worker=False)
+    try:
+        with app1.tracer.start_span("ocr.slow_crop", category="ocr"):
+            pass
+    finally:
+        app1.shutdown()
+
+    trace_file = tmp_path / "last_slow_traces.json"
+    assert trace_file.exists()
+
+    app2 = DFTrackerApp(db_path=db_path, enable_network=False, auto_start_worker=False)
+    try:
+        loaded = app2.tracer.recent_spans()
+        assert any(s.name == "ocr.slow_crop" for s in loaded)
+        assert "ocr.slow_crop" in app2.dashboard.perf_bottleneck_label.text()
+    finally:
+        app2.shutdown()
+        qapp.processEvents()
+
+
 

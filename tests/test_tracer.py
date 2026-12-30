@@ -45,3 +45,25 @@ def test_span_tracer_tracks_hierarchy_errors_and_exports_chrome_and_otel(tmp_pat
 
     tracer.clear()
     assert tracer.recent_spans() == []
+
+
+def test_span_tracer_persists_and_reloads_slowest_traces(tmp_path) -> None:
+    tracer = SpanTracer()
+    with tracer.start_span("fast.trace", category="ui"):
+        pass
+    with tracer.start_span("slow.trace", category="ocr"):
+        time.sleep(0.015)
+
+    out = tmp_path / "slow.json"
+    tracer.save_slowest_traces_json(out, max_traces=1)
+    assert out.exists()
+
+    reloaded = SpanTracer()
+    assert reloaded.load_spans_json(tmp_path / "missing.json") == 0
+    bad = tmp_path / "bad.json"
+    bad.write_text("{corrupt", encoding="utf-8")
+    assert reloaded.load_spans_json(bad) == 0
+
+    count = reloaded.load_spans_json(out)
+    assert count == 1
+    assert reloaded.recent_spans()[0].name == "slow.trace"

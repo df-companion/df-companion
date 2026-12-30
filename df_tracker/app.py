@@ -195,6 +195,7 @@ class DFTrackerApp(QObject):
         self._last_detected_hwnd: Optional[int] = None
         self.perf_monitor = PerfMonitor()
         self.tracer = SpanTracer()
+        self._last_trace_saved_at: float = 0.0
         if sys.platform == "win32":
             set_process_below_normal_priority()
 
@@ -210,6 +211,12 @@ class DFTrackerApp(QObject):
             )
         )
         self._crop_dir = resolved_crops
+        self._db_path = resolved_db
+        self._trace_persist_path: Optional[Path] = (
+            None
+            if str(resolved_db) == ":memory:"
+            else Path(resolved_db).parent / "last_slow_traces.json"
+        )
 
         self.db = Database(resolved_db)
         self._settings = self._load_settings()
@@ -340,6 +347,9 @@ class DFTrackerApp(QObject):
         self._refresh_timers_ui()
         self._refresh_live_views()
         self._refresh_snapshot_status()
+        if self._trace_persist_path is not None and self._trace_persist_path.exists():
+            if self.tracer.load_spans_json(self._trace_persist_path) > 0:
+                self._refresh_flame_chart()
 
         self.detect_game_window()
         self._follow_game_window()
@@ -1043,6 +1053,18 @@ class DFTrackerApp(QObject):
             memory_mb=get_process_memory_mb(),
             timestamp=now,
         )
+        if ms >= 500.0 and (now - self._last_trace_saved_at) >= 30.0:
+            self._persist_slow_traces()
+            self._last_trace_saved_at = now
+
+    def _persist_slow_traces(self) -> None:
+        if self._trace_persist_path is not None and self.tracer.recent_spans(1):
+            try:
+                self.tracer.save_slowest_traces_json(
+                    self._trace_persist_path, max_traces=10
+                )
+            except Exception:
+                pass
 
     def apply_loot_correction(
         self,
@@ -1589,6 +1611,7 @@ class DFTrackerApp(QObject):
         if self._grabber is not None:
             self._grabber.close()
         self._close_active_session()
+        self._persist_slow_traces()
         self.hotkeys.close()
         self.tray.hide()
         self.overlay.close()
