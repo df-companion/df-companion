@@ -3365,11 +3365,21 @@ class BugReportDialog(QDialog):
         layout.addLayout(form)
 
         self.include_diag_checkbox = QCheckBox(
-            "Attach sanitized diagnostics (version, OS, performance, last 80 OCR log lines)",
+            "Attach sanitized diagnostic bundle (.zip: version, OS, traces, OCR logs)",
             self,
         )
         self.include_diag_checkbox.setChecked(True)
         layout.addWidget(self.include_diag_checkbox)
+
+        self.include_last_crop_checkbox = QCheckBox(
+            "Also include last loot popup screenshot in the .zip (optional)",
+            self,
+        )
+        self.include_last_crop_checkbox.setChecked(False)
+        self.include_diag_checkbox.toggled.connect(
+            self.include_last_crop_checkbox.setEnabled
+        )
+        layout.addWidget(self.include_last_crop_checkbox)
 
         self.status_label = QLabel("", self)
         self.status_label.setProperty("role", "muted")

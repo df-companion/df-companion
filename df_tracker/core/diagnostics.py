@@ -1,7 +1,9 @@
 from __future__ import annotations
 
+import base64
 from dataclasses import dataclass
 import getpass
+import io
 import json
 import os
 from pathlib import Path
@@ -21,6 +23,7 @@ from df_tracker.core.tracer import SpanTracer
 DEFAULT_BUG_REPORT_ENDPOINT = (
     "https://df-companion-reports.1005904.workers.dev/report"
 )
+MAX_ATTACHMENT_ZIP_BYTES = 2 * 1024 * 1024
 
 
 @dataclass(frozen=True)
@@ -29,6 +32,7 @@ class BugReportSubmissionResult:
     status_code: int
     issue_url: str = ""
     issue_number: Optional[int] = None
+    attachment_url: str = ""
     message: str = ""
 
 SAFE_DIAGNOSTIC_SETTING_KEYS: tuple[str, ...] = (
@@ -140,8 +144,7 @@ def build_github_issue_url(
     return f"{GITHUB_REPO_URL}/issues/new?{urllib.parse.urlencode(params)}"
 
 
-def export_bug_report_zip(
-    output_path: str | Path,
+def build_bug_report_zip_bytes(
     *,
     app_version: str,
     settings: Mapping[str, Any],
@@ -154,10 +157,7 @@ def export_bug_report_zip(
     include_last_crop: bool = False,
     last_crop_path: Optional[str | Path] = None,
     extra_redactions: Sequence[str] = (),
-) -> Path:
-    out = Path(output_path)
-    out.parent.mkdir(parents=True, exist_ok=True)
-
+) -> bytes:
     safe_settings = {
         key: settings[key]
         for key in SAFE_DIAGNOSTIC_SETTING_KEYS
@@ -255,7 +255,8 @@ def export_bug_report_zip(
         "- last_loot_crop.png: included only if you checked the opt-in box\n"
     )
 
-    with zipfile.ZipFile(out, mode="w", compression=zipfile.ZIP_DEFLATED) as zf:
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, mode="w", compression=zipfile.ZIP_DEFLATED) as zf:
         zf.writestr("README.txt", readme_text)
         zf.writestr("environment.json", json.dumps(env_payload, indent=2))
         zf.writestr("performance_summary.json", json.dumps(perf_payload, indent=2))
@@ -267,7 +268,40 @@ def export_bug_report_zip(
             crop_file = Path(last_crop_path)
             if crop_file.is_file():
                 zf.write(crop_file, arcname="last_loot_crop.png")
+    return buf.getvalue()
 
+
+def export_bug_report_zip(
+    output_path: str | Path,
+    *,
+    app_version: str,
+    settings: Mapping[str, Any],
+    perf_snapshot: Optional[PerfSnapshot] = None,
+    spikes: Sequence[SpikeEvent] = (),
+    tracer: Optional[SpanTracer] = None,
+    ocr_debug_lines: Sequence[str] = (),
+    recent_errors: Sequence[str] = (),
+    display_info: Optional[Mapping[str, Any]] = None,
+    include_last_crop: bool = False,
+    last_crop_path: Optional[str | Path] = None,
+    extra_redactions: Sequence[str] = (),
+) -> Path:
+    out = Path(output_path)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    data = build_bug_report_zip_bytes(
+        app_version=app_version,
+        settings=settings,
+        perf_snapshot=perf_snapshot,
+        spikes=spikes,
+        tracer=tracer,
+        ocr_debug_lines=ocr_debug_lines,
+        recent_errors=recent_errors,
+        display_info=display_info,
+        include_last_crop=include_last_crop,
+        last_crop_path=last_crop_path,
+        extra_redactions=extra_redactions,
+    )
+    out.write_bytes(data)
     return out
 
 
@@ -285,6 +319,8 @@ def build_bug_report_payload(
     recent_errors: Sequence[str] = (),
     display_info: Optional[Mapping[str, Any]] = None,
     include_diagnostics: bool = True,
+    attachment_zip_bytes: Optional[bytes] = None,
+    attachment_filename: str = "",
     extra_redactions: Sequence[str] = (),
 ) -> dict[str, Any]:
     clean_title = sanitize_text(title, extra_redactions=extra_redactions).strip()[:140]
@@ -351,6 +387,19 @@ def build_bug_report_payload(
             sanitize_text(line, extra_redactions=extra_redactions)[:400]
             for line in list(recent_errors)[-20:]
         ]
+    if (
+        attachment_zip_bytes is not None
+        and 0 < len(attachment_zip_bytes) <= MAX_ATTACHMENT_ZIP_BYTES
+    ):
+        payload["attachment_zip_base64"] = base64.b64encode(
+            bytes(attachment_zip_bytes)
+        ).decode("ascii")
+        safe_name = Path(
+            sanitize_text(attachment_filename or "diagnostics.zip", extra_redactions=extra_redactions)
+        ).name
+        if not safe_name.lower().endswith(".zip"):
+            safe_name = "diagnostics.zip"
+        payload["attachment_filename"] = safe_name[:80]
     return payload
 
 
@@ -359,7 +408,7 @@ def submit_bug_report(
     payload: Mapping[str, Any],
     *,
     app_version: str = "0.2.0",
-    timeout: float = 12.0,
+    timeout: float = 20.0,
     opener: Optional[Callable[..., Any]] = None,
 ) -> BugReportSubmissionResult:
     url = str(endpoint_url or "").strip()
@@ -428,10 +477,12 @@ def submit_bug_report(
 
     issue_url = ""
     issue_number: Optional[int] = None
+    attachment_url = ""
     try:
         data = json.loads(raw) if raw else {}
         if isinstance(data, Mapping):
             issue_url = str(data.get("issue_url") or "")
+            attachment_url = str(data.get("attachment_url") or "")
             raw_num = data.get("issue_number")
             if raw_num is not None:
                 issue_number = int(raw_num)
@@ -447,5 +498,6 @@ def submit_bug_report(
         status_code=status,
         issue_url=issue_url,
         issue_number=issue_number,
+        attachment_url=attachment_url,
         message=msg,
     )

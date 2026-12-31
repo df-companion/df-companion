@@ -1,6 +1,8 @@
-const MAX_BODY_BYTES = 131072;
+const MAX_BODY_BYTES = 3145728;
+const MAX_ZIP_BYTES = 2 * 1024 * 1024;
 const RATE_LIMIT_MAX = 3;
 const RATE_LIMIT_WINDOW_SECONDS = 900;
+const FILES_PATH_RE = /^\/files\/([a-f0-9]{16,64}\.zip)$/i;
 
 const WIN_USER_BS_RE = new RegExp("([A-Za-z]:)\\\\+" + "Users" + "\\\\+([^\\\\/\\s\"'<>|]+)", "gi");
 const WIN_USER_FS_RE = new RegExp("([A-Za-z]:)/" + "Users" + "/([^\\\\/\\s\"'<>|]+)", "gi");
@@ -68,7 +70,52 @@ async function checkRateLimit(request) {
   return true;
 }
 
-function formatIssueBody(payload) {
+function generateReportId() {
+  const bytes = new Uint8Array(16);
+  crypto.getRandomValues(bytes);
+  return Array.from(bytes)
+    .map((b) => b.toString(16).padStart(2, "0"))
+    .join("");
+}
+
+function decodeAndValidateZip(b64) {
+  const compact = String(b64 || "").replace(/\s+/g, "");
+  if (!compact) {
+    return { error: "Attachment is empty.", status: 400 };
+  }
+  const estimatedBytes = Math.floor((compact.length * 3) / 4);
+  if (estimatedBytes > MAX_ZIP_BYTES + 64) {
+    return { error: "Attachment zip exceeds the 2 MB limit.", status: 413 };
+  }
+  let binary;
+  try {
+    binary = atob(compact);
+  } catch {
+    return { error: "Invalid base64 attachment.", status: 400 };
+  }
+  if (binary.length === 0) {
+    return { error: "Attachment is empty.", status: 400 };
+  }
+  if (binary.length > MAX_ZIP_BYTES) {
+    return { error: "Attachment zip exceeds the 2 MB limit.", status: 413 };
+  }
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i += 1) {
+    bytes[i] = binary.charCodeAt(i);
+  }
+  if (
+    bytes.length < 4 ||
+    bytes[0] !== 0x50 ||
+    bytes[1] !== 0x4b ||
+    bytes[2] !== 0x03 ||
+    bytes[3] !== 0x04
+  ) {
+    return { error: "Attachment must be a valid .zip archive.", status: 400 };
+  }
+  return { bytes };
+}
+
+function formatIssueBody(payload, attachmentMeta = {}) {
   const version = String(payload.app_version || "unknown").slice(0, 32);
   const lines = [
     "## Summary",
@@ -78,6 +125,15 @@ function formatIssueBody(payload) {
   const steps = String(payload.steps || "").trim().slice(0, 2000);
   if (steps) {
     lines.push("", "## Steps to Reproduce", steps);
+  }
+
+  if (attachmentMeta.attachmentUrl) {
+    const sizeKb = attachmentMeta.attachmentSizeKb || 1;
+    lines.push(
+      "",
+      "## Diagnostic Bundle",
+      `- [Download sanitized diagnostic bundle (.zip) (${sizeKb} KB)](${attachmentMeta.attachmentUrl})`
+    );
   }
 
   lines.push("", "## Environment", `- DF Companion version: \`v${version}\``);
@@ -142,6 +198,26 @@ export default {
     if (request.method === "GET" && url.pathname === "/health") {
       return jsonResponse({ ok: true });
     }
+    const fileMatch = request.method === "GET" ? FILES_PATH_RE.exec(url.pathname) : null;
+    if (fileMatch) {
+      const filename = fileMatch[1].toLowerCase();
+      if (!env.REPORTS_BUCKET) {
+        return jsonResponse({ ok: false, error: "Not found" }, 404);
+      }
+      const obj = await env.REPORTS_BUCKET.get(`reports/${filename}`);
+      if (!obj) {
+        return jsonResponse({ ok: false, error: "Not found" }, 404);
+      }
+      return new Response(obj.body, {
+        status: 200,
+        headers: {
+          "Content-Type": "application/zip",
+          "Content-Disposition": `attachment; filename="${filename}"`,
+          "Cache-Control": "private, max-age=3600",
+          "X-Content-Type-Options": "nosniff",
+        },
+      });
+    }
     if (request.method !== "POST" || url.pathname !== "/report") {
       return jsonResponse({ ok: false, error: "Not found" }, 404);
     }
@@ -191,6 +267,32 @@ export default {
     }
 
     const version = String(clean.app_version || "0.2.0").slice(0, 32);
+    let attachmentUrl = "";
+    let attachmentSizeKb = 0;
+    if (
+      typeof clean.attachment_zip_base64 === "string" &&
+      clean.attachment_zip_base64.trim().length > 0 &&
+      env.REPORTS_BUCKET
+    ) {
+      const decoded = decodeAndValidateZip(clean.attachment_zip_base64);
+      if (decoded.error) {
+        return jsonResponse({ ok: false, error: decoded.error }, decoded.status || 400);
+      }
+      const storedName = `${generateReportId()}.zip`;
+      await env.REPORTS_BUCKET.put(`reports/${storedName}`, decoded.bytes, {
+        httpMetadata: {
+          contentType: "application/zip",
+          contentDisposition: `attachment; filename="${storedName}"`,
+        },
+        customMetadata: {
+          app_version: version,
+          uploaded_at: new Date().toISOString(),
+        },
+      });
+      attachmentUrl = `${url.origin}/files/${storedName}`;
+      attachmentSizeKb = Math.max(1, Math.round(decoded.bytes.byteLength / 1024));
+    }
+
     const ghResp = await fetch(`https://api.github.com/repos/${owner}/${repo}/issues`, {
       method: "POST",
       headers: {
@@ -201,7 +303,7 @@ export default {
       },
       body: JSON.stringify({
         title: `[In-App] v${version}: ${title}`,
-        body: formatIssueBody(clean),
+        body: formatIssueBody(clean, { attachmentUrl, attachmentSizeKb }),
         labels: ["bug", "in-app-report"],
       }),
     });
@@ -219,6 +321,7 @@ export default {
         ok: true,
         issue_number: issue.number,
         issue_url: issue.html_url,
+        attachment_url: attachmentUrl,
       },
       201
     );

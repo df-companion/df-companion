@@ -33,6 +33,7 @@ from df_tracker.capture.screen_grabber import (
 from df_tracker.capture.win32_window import (
     Win32WindowHelper,
     WindowRect,
+    enable_dark_title_bar,
     get_process_memory_mb,
     set_process_below_normal_priority,
     virtual_key_code,
@@ -41,6 +42,7 @@ from df_tracker.core.diagnostics import (
     BugReportSubmissionResult,
     DEFAULT_BUG_REPORT_ENDPOINT,
     build_bug_report_payload,
+    build_bug_report_zip_bytes,
     build_github_issue_url,
     export_bug_report_zip,
     submit_bug_report,
@@ -322,6 +324,8 @@ class DFTrackerApp(QObject):
         self.overlay.set_minimized(bool(self._settings["overlay_minimized"]))
         self._game_area: Optional[QRect] = None
         self._restore_overlay_position()
+        if qt_app is not None and hasattr(qt_app, "screenRemoved"):
+            qt_app.screenRemoved.connect(lambda _screen: self.ensure_windows_on_screen())
 
         self.dashboard = DashboardWindow(
             theme=self.theme_manager.theme_id,
@@ -1614,6 +1618,12 @@ class DFTrackerApp(QObject):
             return None
         return self.export_bug_report(include_last_crop=include_last_crop, path=path)
 
+    def _find_last_loot_crop_path(self) -> Optional[str]:
+        for entry in reversed(self.valuation_engine.entries_view):
+            if entry.crop_path:
+                return entry.crop_path
+        return None
+
     def submit_in_app_bug_report(
         self,
         title: str,
@@ -1621,21 +1631,49 @@ class DFTrackerApp(QObject):
         steps: str = "",
         include_diagnostics: bool = True,
         *,
+        include_last_crop: bool = False,
         opener: Optional[Callable[..., Any]] = None,
     ) -> BugReportSubmissionResult:
+        diag_settings = self._collect_diagnostic_settings()
+        perf_snap = self.perf_monitor.snapshot()
+        spikes = self.perf_monitor.spikes()
+        ocr_lines = self.dashboard.ocr_debug_lines(limit=80)
+        recent_errs = list(self._recent_errors)
+        display_info = self._collect_display_info()
+        attachment_bytes: Optional[bytes] = None
+        attachment_filename = ""
+        if include_diagnostics:
+            last_crop_path = (
+                self._find_last_loot_crop_path() if include_last_crop else None
+            )
+            attachment_bytes = build_bug_report_zip_bytes(
+                app_version=__version__,
+                settings=diag_settings,
+                perf_snapshot=perf_snap,
+                spikes=spikes,
+                tracer=self.tracer,
+                ocr_debug_lines=self.dashboard.ocr_debug_lines(limit=200),
+                recent_errors=recent_errs,
+                display_info=display_info,
+                include_last_crop=bool(include_last_crop),
+                last_crop_path=last_crop_path,
+            )
+            attachment_filename = f"df_companion_bug_report_{int(self._clock())}.zip"
         payload = build_bug_report_payload(
             title=title,
             description=description,
             steps=steps,
             app_version=__version__,
-            settings=self._collect_diagnostic_settings(),
-            perf_snapshot=self.perf_monitor.snapshot(),
-            spikes=self.perf_monitor.spikes(),
+            settings=diag_settings,
+            perf_snapshot=perf_snap,
+            spikes=spikes,
             tracer=self.tracer,
-            ocr_debug_lines=self.dashboard.ocr_debug_lines(limit=80),
-            recent_errors=list(self._recent_errors),
-            display_info=self._collect_display_info(),
+            ocr_debug_lines=ocr_lines,
+            recent_errors=recent_errs,
+            display_info=display_info,
             include_diagnostics=bool(include_diagnostics),
+            attachment_zip_bytes=attachment_bytes,
+            attachment_filename=attachment_filename,
         )
         endpoint = str(
             self._settings.get("bug_report_endpoint") or DEFAULT_BUG_REPORT_ENDPOINT
@@ -1666,9 +1704,15 @@ class DFTrackerApp(QObject):
         def _handle_submit(
             title: str, description: str, steps: str, include_diag: bool
         ) -> None:
+            include_crop = dlg.include_last_crop_checkbox.isChecked()
+
             def _worker() -> None:
                 res = self.submit_in_app_bug_report(
-                    title, description, steps, include_diagnostics=include_diag
+                    title,
+                    description,
+                    steps,
+                    include_diagnostics=include_diag,
+                    include_last_crop=include_crop,
                 )
                 msg = (
                     f"{res.message} {res.issue_url}".strip()
@@ -1682,6 +1726,11 @@ class DFTrackerApp(QObject):
             ).start()
 
         dlg.submit_requested.connect(_handle_submit)
+        if (
+            sys.platform == "win32"
+            and QGuiApplication.platformName().lower() != "offscreen"
+        ):
+            enable_dark_title_bar(int(dlg.winId()))
         dlg.show()
         return dlg
 
@@ -1700,12 +1749,9 @@ class DFTrackerApp(QObject):
             if path is not None
             else base_dir / f"df_companion_bug_report_{int(self._clock())}.zip"
         )
-        last_crop_path: Optional[str] = None
-        if include_last_crop:
-            for entry in reversed(self.valuation_engine.entries_view):
-                if entry.crop_path:
-                    last_crop_path = entry.crop_path
-                    break
+        last_crop_path = (
+            self._find_last_loot_crop_path() if include_last_crop else None
+        )
 
         exported = export_bug_report_zip(
             out_path,
@@ -1838,9 +1884,51 @@ class DFTrackerApp(QObject):
         if not self._ui_timer.isActive():
             self._ui_timer.start()
 
+    def ensure_windows_on_screen(self) -> None:
+        primary = QGuiApplication.primaryScreen()
+        if primary is None:
+            return
+        avail = primary.availableGeometry()
+        saved = self._settings.get("overlay_pos")
+        if saved is not None:
+            try:
+                spot = QPoint(int(saved[0]), int(saved[1]))
+            except (TypeError, ValueError, IndexError):
+                spot = None
+            if spot is None or QGuiApplication.screenAt(spot + self.overlay.rect().center()) is None:
+                self._settings["overlay_pos"] = None
+                self._auto_place_overlay()
+        else:
+            overlay_center = self.overlay.pos() + self.overlay.rect().center()
+            if QGuiApplication.screenAt(overlay_center) is None:
+                self._auto_place_overlay()
+
+        dash_center = self.dashboard.frameGeometry().center()
+        if QGuiApplication.screenAt(dash_center) is None:
+            target_x = avail.x() + max(0, (avail.width() - self.dashboard.width()) // 2)
+            target_y = avail.y() + max(0, (avail.height() - self.dashboard.height()) // 2)
+            self.dashboard.move(target_x, target_y)
+
+    def bring_to_front(self) -> None:
+        self.ensure_windows_on_screen()
+        if self.dashboard.isMinimized():
+            self.dashboard.showNormal()
+        else:
+            self.dashboard.show()
+        self.dashboard.raise_()
+        self.dashboard.activateWindow()
+        if not self._user_hid_overlay and not self.overlay.isVisible():
+            self.overlay.show()
+
     def show_windows(self) -> None:
         self.overlay.show()
         self.dashboard.show()
+        self.ensure_windows_on_screen()
+        if (
+            sys.platform == "win32"
+            and QGuiApplication.platformName().lower() != "offscreen"
+        ):
+            enable_dark_title_bar(int(self.dashboard.winId()))
         if (
             not bool(self._settings.get("onboarding_completed", False))
             and QGuiApplication.platformName().lower() != "offscreen"

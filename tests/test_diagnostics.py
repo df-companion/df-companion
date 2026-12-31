@@ -372,10 +372,118 @@ def test_bug_report_dialog_validation_and_app_save_as_and_submit(
         res = tracker.submit_in_app_bug_report(
             "OCR miss",
             "Could not read item",
-            opener=lambda _req, timeout=12.0: _OkResp(),
+            opener=lambda _req, timeout=20.0: _OkResp(),
         )
         assert res.ok is True
         assert res.issue_number == 9
         assert "#9" in tracker.dashboard.bug_report_status_label.text()
+    finally:
+        tracker.shutdown()
+
+
+def test_bug_report_zip_bytes_and_attachment_payload_round_trip(tmp_path: Path) -> None:
+    import base64
+    import io
+    from df_tracker.core.diagnostics import (
+        MAX_ATTACHMENT_ZIP_BYTES,
+        build_bug_report_zip_bytes,
+    )
+
+    crop = tmp_path / "crop.png"
+    crop.write_bytes(b"PNGDATA")
+    win_path = "C:" + "\\Users\\sampleuser\\loot.png"
+    raw_zip = build_bug_report_zip_bytes(
+        app_version="0.2.0",
+        settings={"trade_zone": "Outpost Zone", "api_key": "secret"},
+        ocr_debug_lines=[f"scanned {win_path}"],
+        include_last_crop=True,
+        last_crop_path=crop,
+    )
+    assert raw_zip.startswith(b"PK\x03\x04")
+    with zipfile.ZipFile(io.BytesIO(raw_zip), "r") as zf:
+        names = set(zf.namelist())
+        assert "environment.json" in names
+        assert "last_loot_crop.png" in names
+        assert "sampleuser" not in zf.read("ocr_debug_log.txt").decode("utf-8")
+
+    payload = build_bug_report_payload(
+        title="With zip",
+        description="See attachment",
+        app_version="0.2.0",
+        attachment_zip_bytes=raw_zip,
+        attachment_filename="report_123.zip",
+    )
+    assert payload["attachment_filename"] == "report_123.zip"
+    assert base64.b64decode(payload["attachment_zip_base64"]) == raw_zip
+
+    oversized = build_bug_report_payload(
+        title="Too big",
+        description="Oversized zip",
+        app_version="0.2.0",
+        attachment_zip_bytes=b"x" * (MAX_ATTACHMENT_ZIP_BYTES + 1),
+        attachment_filename="huge.zip",
+    )
+    assert "attachment_zip_base64" not in oversized
+
+
+def test_submit_bug_report_parses_attachment_url_and_app_attaches_zip(
+    tmp_path: Path,
+) -> None:
+    import base64
+    from df_tracker.app import DFTrackerApp
+    from df_tracker.ui.dashboard import BugReportDialog
+
+    _ensure_qapp()
+    dlg = BugReportDialog()
+    assert dlg.include_last_crop_checkbox.isChecked() is False
+    assert dlg.include_last_crop_checkbox.isEnabled() is True
+    dlg.include_diag_checkbox.setChecked(False)
+    assert dlg.include_last_crop_checkbox.isEnabled() is False
+    dlg.close()
+
+    captured_body: list[dict] = []
+
+    class _AttachResp:
+        status = 201
+
+        def read(self) -> bytes:
+            return json.dumps(
+                {
+                    "ok": True,
+                    "issue_number": 55,
+                    "issue_url": "https://github.com/df-companion/df-companion/issues/55",
+                    "attachment_url": "https://df-companion-reports.1005904.workers.dev/files/abc123.zip",
+                }
+            ).encode("utf-8")
+
+        def __enter__(self) -> _AttachResp:
+            return self
+
+        def __exit__(self, *_args) -> bool:
+            return False
+
+    def _opener(req, timeout=20.0):
+        captured_body.append(json.loads(req.data.decode("utf-8")))
+        return _AttachResp()
+
+    tracker = DFTrackerApp(
+        db_path=":memory:",
+        enable_network=False,
+        auto_start_worker=False,
+        enable_tray=False,
+        async_audio=False,
+    )
+    try:
+        res = tracker.submit_in_app_bug_report(
+            "Attachment test",
+            "Verify zip attached",
+            include_diagnostics=True,
+            opener=_opener,
+        )
+        assert res.ok is True
+        assert res.attachment_url.endswith("/files/abc123.zip")
+        sent = captured_body[-1]
+        assert "attachment_zip_base64" in sent
+        assert base64.b64decode(sent["attachment_zip_base64"]).startswith(b"PK\x03\x04")
     finally:
         tracker.shutdown()

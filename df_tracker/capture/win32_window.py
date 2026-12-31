@@ -758,6 +758,69 @@ def set_app_user_model_id(app_id: str = "DFCompanion.Desktop.App") -> bool:
         return False
 
 
+def enable_dark_title_bar(hwnd: int) -> bool:
+    """Opt a top-level Win32 window into the dark DWM title bar on Windows 10/11."""
+    if sys.platform != "win32" or not hwnd:
+        return False
+    try:
+        dwmapi = ctypes.WinDLL("dwmapi", use_last_error=True)
+        enabled = ctypes.c_int(1)
+        for attr in (20, 19):
+            hr = dwmapi.DwmSetWindowAttribute(
+                wintypes.HWND(int(hwnd)),
+                ctypes.c_uint(attr),
+                ctypes.byref(enabled),
+                ctypes.sizeof(enabled),
+            )
+            if hr == 0:
+                return True
+        return False
+    except Exception:
+        return False
+
+
+class WindowsSingleInstanceMutex:
+    """Named Win32 mutex preventing duplicate DF Companion instances."""
+
+    ERROR_ALREADY_EXISTS = 183
+
+    def __init__(self, name: str = "Local\\DFCompanion.SingleInstance") -> None:
+        self._name = str(name)
+        self._handle: Optional[int] = None
+        self.acquired: bool = True
+        if sys.platform != "win32":
+            return
+        try:
+            kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+            kernel32.CreateMutexW.argtypes = [
+                ctypes.c_void_p,
+                wintypes.BOOL,
+                wintypes.LPCWSTR,
+            ]
+            kernel32.CreateMutexW.restype = wintypes.HANDLE
+            kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+            kernel32.CloseHandle.restype = wintypes.BOOL
+            handle = kernel32.CreateMutexW(None, False, self._name)
+            last_error = ctypes.get_last_error()
+            if not handle:
+                self.acquired = False
+                return
+            self._handle = int(handle)
+            self._kernel32 = kernel32
+            if last_error == self.ERROR_ALREADY_EXISTS:
+                self.acquired = False
+        except Exception:
+            self.acquired = True
+
+    def release(self) -> None:
+        if self._handle is not None:
+            try:
+                self._kernel32.CloseHandle(wintypes.HANDLE(self._handle))
+            except Exception:
+                pass
+            self._handle = None
+
+
 class _PROCESS_MEMORY_COUNTERS(ctypes.Structure):
     _fields_ = [
         ("cb", wintypes.DWORD),

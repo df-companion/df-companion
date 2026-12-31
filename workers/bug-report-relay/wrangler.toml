@@ -7,3 +7,7 @@ preview_urls = false
 [vars]
 GITHUB_OWNER = "df-companion"
 GITHUB_REPO = "df-companion"
+
+[[r2_buckets]]
+binding = "REPORTS_BUCKET"
+bucket_name = "df-companion-bug-reports"
