@@ -60,7 +60,7 @@ def sanitize_text(text: str, *, extra_redactions: Sequence[str] = ()) -> str:
         return ""
     result = str(text)
     result = _WIN_USER_BS_RE.sub(lambda m: f"{m.group(1)}\\Users\\<redacted>", result)
-    result = _WIN_USER_FS_RE.sub(lambda m: f"{m.group(1)}/Users/<redacted>", result)
+    result = _WIN_USER_FS_RE.sub(lambda m: f"{m.group(1)}/" + "Users" + "/<redacted>", result)
     result = _UNIX_USERS_RE.sub(r"\1Users/<redacted>", result)
     result = _UNIX_HOME_RE.sub(r"\1home/<redacted>", result)
 

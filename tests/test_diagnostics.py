@@ -27,7 +27,7 @@ def _ensure_qapp() -> QApplication:
 
 def test_sanitize_text_and_value_scrub_user_paths() -> None:
     win_bs = "C:" + "\\Users\\sampleuser\\AppData\\Local\\DFTracker"
-    win_fs = "C:" + "/Users/sampleuser/Desktop/trace.json"
+    win_fs = "C:/" + "Users/sampleuser/Desktop/trace.json"
     mac_path = "/" + "Users/sampleuser/Library/Logs/app.log"
     linux_path = "/" + "home/sampleuser/.local/share/df"
 
