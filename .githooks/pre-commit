@@ -1,0 +1,20 @@
+#!/bin/sh
+set -e
+
+PAT='[A-Za-z]:\\+'"Users"'\\+|/'"Users"'/'
+hits=$(git grep --cached -inE "$PAT" -- ':(exclude).github/workflows/ci.yml' ':(exclude).githooks/pre-commit' || true)
+if [ -n "$hits" ]; then
+  echo "ERROR: Hardcoded user home path detected in staged files:" >&2
+  echo "$hits" >&2
+  exit 1
+fi
+
+author_ident=$(git var GIT_AUTHOR_IDENT)
+case "$author_ident" in
+  *"<maintainer@df-companion.local>"*) ;;
+  *)
+    echo "ERROR: Unexpected git author identity: $author_ident" >&2
+    echo "Expected repo-local author: DF Companion <maintainer@df-companion.local>" >&2
+    exit 1
+    ;;
+esac

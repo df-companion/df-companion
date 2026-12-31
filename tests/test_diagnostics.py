@@ -174,3 +174,36 @@ def test_dashboard_and_app_export_bug_report_and_issue_url(tmp_path: Path) -> No
         assert issue_url.startswith("https://github.com/df-companion/df-companion/issues/new?")
     finally:
         tracker.shutdown()
+
+
+def test_repo_contains_no_hardcoded_user_home_paths() -> None:
+    import re
+
+    repo_root = Path(__file__).resolve().parent.parent
+    pattern = re.compile(r"(?:[A-Za-z]:\\+" + "Users" + r"\\+|/" + "Users" + r"/)", re.IGNORECASE)
+    skip_suffixes = {".png", ".jpg", ".jpeg", ".ico", ".ttf", ".gz", ".pyc", ".zip"}
+    skip_rel = {".github/workflows/ci.yml", ".githooks/pre-commit"}
+    targets = [
+        repo_root / "df_tracker",
+        repo_root / "scripts",
+        repo_root / "tests",
+        repo_root / ".github",
+        repo_root / "run.py",
+    ]
+    hits: list[str] = []
+    for target in targets:
+        files = [target] if target.is_file() else target.rglob("*")
+        for path in files:
+            if not path.is_file() or path.suffix.lower() in skip_suffixes:
+                continue
+            rel = path.relative_to(repo_root).as_posix()
+            if rel in skip_rel or "__pycache__" in rel:
+                continue
+            try:
+                text = path.read_text(encoding="utf-8")
+            except UnicodeDecodeError:
+                continue
+            for idx, line in enumerate(text.splitlines(), start=1):
+                if pattern.search(line):
+                    hits.append(f"{rel}:{idx}")
+    assert hits == [], f"Hardcoded user home path detected: {hits}"
