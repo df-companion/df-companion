@@ -1,6 +1,6 @@
 {
   "source": "deadfrontier.fandom.com + df1_consumables",
-  "item_count": 671,
+  "item_count": 737,
   "items": [
     {
       "name": ".32 Handgun Ammo",
@@ -7605,6 +7605,666 @@
       "enhance_price": null,
       "non_transferable": false,
       "page": "misc",
+      "dismantle_yields": {}
+    },
+    {
+      "name": "Shirt",
+      "normalized_name": "shirt",
+      "category": "clothing_basic",
+      "scrap_value": 63,
+      "enhance_price": 0,
+      "non_transferable": false,
+      "page": "Shirts and Trousers",
+      "dismantle_yields": {}
+    },
+    {
+      "name": "T-shirt",
+      "normalized_name": "tshirt",
+      "category": "clothing_basic",
+      "scrap_value": 63,
+      "enhance_price": 0,
+      "non_transferable": false,
+      "page": "Shirts and Trousers",
+      "dismantle_yields": {}
+    },
+    {
+      "name": "Vest",
+      "normalized_name": "vest",
+      "category": "clothing_basic",
+      "scrap_value": 150,
+      "enhance_price": 0,
+      "non_transferable": false,
+      "page": "Shirts and Trousers",
+      "dismantle_yields": {}
+    },
+    {
+      "name": "Independence Shirt",
+      "normalized_name": "independenceshirt",
+      "category": "clothing_basic",
+      "scrap_value": 49999,
+      "enhance_price": 0,
+      "non_transferable": false,
+      "page": "Shirts and Trousers",
+      "dismantle_yields": {}
+    },
+    {
+      "name": "Vigilante Vest",
+      "normalized_name": "vigilantevest",
+      "category": "clothing_basic",
+      "scrap_value": 50000,
+      "enhance_price": 0,
+      "non_transferable": true,
+      "page": "Shirts and Trousers",
+      "dismantle_yields": {}
+    },
+    {
+      "name": "Hemogothic Shirt",
+      "normalized_name": "hemogothicshirt",
+      "category": "clothing_basic",
+      "scrap_value": 50000,
+      "enhance_price": 0,
+      "non_transferable": true,
+      "page": "Shirts and Trousers",
+      "dismantle_yields": {}
+    },
+    {
+      "name": "Frostbite Turtleneck",
+      "normalized_name": "frostbiteturtleneck",
+      "category": "clothing_basic",
+      "scrap_value": 49999,
+      "enhance_price": 0,
+      "non_transferable": true,
+      "page": "Shirts and Trousers",
+      "dismantle_yields": {}
+    },
+    {
+      "name": "Cottontail Suit",
+      "normalized_name": "cottontailsuit",
+      "category": "clothing_basic",
+      "scrap_value": 49999,
+      "enhance_price": 0,
+      "non_transferable": true,
+      "page": "Shirts and Trousers",
+      "dismantle_yields": {}
+    },
+    {
+      "name": "Corsair Shirt",
+      "normalized_name": "corsairshirt",
+      "category": "clothing_basic",
+      "scrap_value": 50000,
+      "enhance_price": 0,
+      "non_transferable": true,
+      "page": "Shirts and Trousers",
+      "dismantle_yields": {}
+    },
+    {
+      "name": "Revenant Shirt",
+      "normalized_name": "revenantshirt",
+      "category": "clothing_basic",
+      "scrap_value": 50000,
+      "enhance_price": 0,
+      "non_transferable": true,
+      "page": "Shirts and Trousers",
+      "dismantle_yields": {}
+    },
+    {
+      "name": "Winterfall Jumper",
+      "normalized_name": "winterfalljumper",
+      "category": "clothing_basic",
+      "scrap_value": 49999,
+      "enhance_price": 0,
+      "non_transferable": true,
+      "page": "Shirts and Trousers",
+      "dismantle_yields": {}
+    },
+    {
+      "name": "Voltguard Shirt",
+      "normalized_name": "voltguardshirt",
+      "category": "clothing_basic",
+      "scrap_value": 29999,
+      "enhance_price": 0,
+      "non_transferable": true,
+      "page": "Shirts and Trousers",
+      "dismantle_yields": {}
+    },
+    {
+      "name": "Gunslinger Vest",
+      "normalized_name": "gunslingervest",
+      "category": "clothing_basic",
+      "scrap_value": 49999,
+      "enhance_price": 0,
+      "non_transferable": true,
+      "page": "Shirts and Trousers",
+      "dismantle_yields": {}
+    },
+    {
+      "name": "Mangler Apron",
+      "normalized_name": "manglerapron",
+      "category": "clothing_basic",
+      "scrap_value": 49999,
+      "enhance_price": 0,
+      "non_transferable": true,
+      "page": "Shirts and Trousers",
+      "dismantle_yields": {}
+    },
+    {
+      "name": "Frostborn Shirt",
+      "normalized_name": "frostbornshirt",
+      "category": "clothing_basic",
+      "scrap_value": 49999,
+      "enhance_price": 0,
+      "non_transferable": true,
+      "page": "Shirts and Trousers",
+      "dismantle_yields": {}
+    },
+    {
+      "name": "Thrasher Shirt",
+      "normalized_name": "thrashershirt",
+      "category": "clothing_basic",
+      "scrap_value": 49999,
+      "enhance_price": 0,
+      "non_transferable": true,
+      "page": "Shirts and Trousers",
+      "dismantle_yields": {}
+    },
+    {
+      "name": "Jeans",
+      "normalized_name": "jeans",
+      "category": "clothing_basic",
+      "scrap_value": 63,
+      "enhance_price": 0,
+      "non_transferable": false,
+      "page": "Shirts and Trousers",
+      "dismantle_yields": {}
+    },
+    {
+      "name": "Trousers",
+      "normalized_name": "trousers",
+      "category": "clothing_basic",
+      "scrap_value": 63,
+      "enhance_price": 0,
+      "non_transferable": false,
+      "page": "Shirts and Trousers",
+      "dismantle_yields": {}
+    },
+    {
+      "name": "Cargo Pants",
+      "normalized_name": "cargopants",
+      "category": "clothing_basic",
+      "scrap_value": 450,
+      "enhance_price": 0,
+      "non_transferable": false,
+      "page": "Shirts and Trousers",
+      "dismantle_yields": {}
+    },
+    {
+      "name": "Leather Pants",
+      "normalized_name": "leatherpants",
+      "category": "clothing_basic",
+      "scrap_value": 1888,
+      "enhance_price": 0,
+      "non_transferable": false,
+      "page": "Shirts and Trousers",
+      "dismantle_yields": {}
+    },
+    {
+      "name": "Combats",
+      "normalized_name": "combats",
+      "category": "clothing_basic",
+      "scrap_value": 3088,
+      "enhance_price": 0,
+      "non_transferable": false,
+      "page": "Shirts and Trousers",
+      "dismantle_yields": {}
+    },
+    {
+      "name": "Independence Pants",
+      "normalized_name": "independencepants",
+      "category": "clothing_basic",
+      "scrap_value": 49999,
+      "enhance_price": 0,
+      "non_transferable": false,
+      "page": "Shirts and Trousers",
+      "dismantle_yields": {}
+    },
+    {
+      "name": "Hemogothic Pants",
+      "normalized_name": "hemogothicpants",
+      "category": "clothing_basic",
+      "scrap_value": 50000,
+      "enhance_price": 0,
+      "non_transferable": true,
+      "page": "Shirts and Trousers",
+      "dismantle_yields": {}
+    },
+    {
+      "name": "Frostbite Pants",
+      "normalized_name": "frostbitepants",
+      "category": "clothing_basic",
+      "scrap_value": 49999,
+      "enhance_price": 0,
+      "non_transferable": true,
+      "page": "Shirts and Trousers",
+      "dismantle_yields": {}
+    },
+    {
+      "name": "Cottontail Pants",
+      "normalized_name": "cottontailpants",
+      "category": "clothing_basic",
+      "scrap_value": 49999,
+      "enhance_price": 0,
+      "non_transferable": true,
+      "page": "Shirts and Trousers",
+      "dismantle_yields": {}
+    },
+    {
+      "name": "Corsair Pants",
+      "normalized_name": "corsairpants",
+      "category": "clothing_basic",
+      "scrap_value": 50000,
+      "enhance_price": 0,
+      "non_transferable": true,
+      "page": "Shirts and Trousers",
+      "dismantle_yields": {}
+    },
+    {
+      "name": "Revenant Pants",
+      "normalized_name": "revenantpants",
+      "category": "clothing_basic",
+      "scrap_value": 50000,
+      "enhance_price": 0,
+      "non_transferable": true,
+      "page": "Shirts and Trousers",
+      "dismantle_yields": {}
+    },
+    {
+      "name": "Winterfall Pants",
+      "normalized_name": "winterfallpants",
+      "category": "clothing_basic",
+      "scrap_value": 49999,
+      "enhance_price": 0,
+      "non_transferable": true,
+      "page": "Shirts and Trousers",
+      "dismantle_yields": {}
+    },
+    {
+      "name": "Voltguard Pants",
+      "normalized_name": "voltguardpants",
+      "category": "clothing_basic",
+      "scrap_value": 29999,
+      "enhance_price": 0,
+      "non_transferable": true,
+      "page": "Shirts and Trousers",
+      "dismantle_yields": {}
+    },
+    {
+      "name": "Gunslinger Chaps",
+      "normalized_name": "gunslingerchaps",
+      "category": "clothing_basic",
+      "scrap_value": 49999,
+      "enhance_price": 0,
+      "non_transferable": true,
+      "page": "Shirts and Trousers",
+      "dismantle_yields": {}
+    },
+    {
+      "name": "Mangler Pants",
+      "normalized_name": "manglerpants",
+      "category": "clothing_basic",
+      "scrap_value": 49999,
+      "enhance_price": 0,
+      "non_transferable": true,
+      "page": "Shirts and Trousers",
+      "dismantle_yields": {}
+    },
+    {
+      "name": "Frostborn Pants",
+      "normalized_name": "frostbornpants",
+      "category": "clothing_basic",
+      "scrap_value": 49999,
+      "enhance_price": 0,
+      "non_transferable": true,
+      "page": "Shirts and Trousers",
+      "dismantle_yields": {}
+    },
+    {
+      "name": "Thrasher Pants",
+      "normalized_name": "thrasherpants",
+      "category": "clothing_basic",
+      "scrap_value": 49999,
+      "enhance_price": 0,
+      "non_transferable": true,
+      "page": "Shirts and Trousers",
+      "dismantle_yields": {}
+    },
+    {
+      "name": "Jacket",
+      "normalized_name": "jacket",
+      "category": "clothing_coat",
+      "scrap_value": 275,
+      "enhance_price": 0,
+      "non_transferable": false,
+      "page": "Coats",
+      "dismantle_yields": {}
+    },
+    {
+      "name": "Bomber Jacket",
+      "normalized_name": "bomberjacket",
+      "category": "clothing_coat",
+      "scrap_value": 675,
+      "enhance_price": 0,
+      "non_transferable": false,
+      "page": "Coats",
+      "dismantle_yields": {}
+    },
+    {
+      "name": "Fur Coat",
+      "normalized_name": "furcoat",
+      "category": "clothing_coat",
+      "scrap_value": 1400,
+      "enhance_price": 0,
+      "non_transferable": false,
+      "page": "Coats",
+      "dismantle_yields": {}
+    },
+    {
+      "name": "Winter Coat",
+      "normalized_name": "wintercoat",
+      "category": "clothing_coat",
+      "scrap_value": 3088,
+      "enhance_price": 0,
+      "non_transferable": false,
+      "page": "Coats",
+      "dismantle_yields": {}
+    },
+    {
+      "name": "Leather Jacket",
+      "normalized_name": "leatherjacket",
+      "category": "clothing_coat",
+      "scrap_value": 2450,
+      "enhance_price": 0,
+      "non_transferable": false,
+      "page": "Coats",
+      "dismantle_yields": {}
+    },
+    {
+      "name": "Motorcycle Jacket",
+      "normalized_name": "motorcyclejacket",
+      "category": "clothing_coat",
+      "scrap_value": 6100,
+      "enhance_price": 0,
+      "non_transferable": false,
+      "page": "Coats",
+      "dismantle_yields": {}
+    },
+    {
+      "name": "Trench Coat",
+      "normalized_name": "trenchcoat",
+      "category": "clothing_coat",
+      "scrap_value": 7012,
+      "enhance_price": 0,
+      "non_transferable": false,
+      "page": "Coats",
+      "dismantle_yields": {}
+    },
+    {
+      "name": "Cloak",
+      "normalized_name": "cloak",
+      "category": "clothing_coat",
+      "scrap_value": 8500,
+      "enhance_price": 0,
+      "non_transferable": false,
+      "page": "Coats",
+      "dismantle_yields": {}
+    },
+    {
+      "name": "Hoodless Cloak",
+      "normalized_name": "hoodlesscloak",
+      "category": "clothing_coat",
+      "scrap_value": 8500,
+      "enhance_price": 0,
+      "non_transferable": false,
+      "page": "Coats",
+      "dismantle_yields": {}
+    },
+    {
+      "name": "Independence Tailcoat",
+      "normalized_name": "independencetailcoat",
+      "category": "clothing_coat",
+      "scrap_value": 49999,
+      "enhance_price": 0,
+      "non_transferable": false,
+      "page": "Coats",
+      "dismantle_yields": {}
+    },
+    {
+      "name": "Slasher Jacket",
+      "normalized_name": "slasherjacket",
+      "category": "clothing_coat",
+      "scrap_value": 8500,
+      "enhance_price": 0,
+      "non_transferable": true,
+      "page": "Coats",
+      "dismantle_yields": {}
+    },
+    {
+      "name": "Santa Jacket",
+      "normalized_name": "santajacket",
+      "category": "clothing_coat",
+      "scrap_value": 8500,
+      "enhance_price": 0,
+      "non_transferable": true,
+      "page": "Coats",
+      "dismantle_yields": {}
+    },
+    {
+      "name": "Bloody Santa Jacket",
+      "normalized_name": "bloodysantajacket",
+      "category": "clothing_coat",
+      "scrap_value": 8500,
+      "enhance_price": 0,
+      "non_transferable": true,
+      "page": "Coats",
+      "dismantle_yields": {}
+    },
+    {
+      "name": "Hunter's Cowl",
+      "normalized_name": "hunterscowl",
+      "category": "clothing_coat",
+      "scrap_value": 8500,
+      "enhance_price": 0,
+      "non_transferable": true,
+      "page": "Coats",
+      "dismantle_yields": {}
+    },
+    {
+      "name": "Christmas Cloak",
+      "normalized_name": "christmascloak",
+      "category": "clothing_coat",
+      "scrap_value": 8500,
+      "enhance_price": 0,
+      "non_transferable": true,
+      "page": "Coats",
+      "dismantle_yields": {}
+    },
+    {
+      "name": "Cultist Coat",
+      "normalized_name": "cultistcoat",
+      "category": "clothing_coat",
+      "scrap_value": 8500,
+      "enhance_price": 0,
+      "non_transferable": true,
+      "page": "Coats",
+      "dismantle_yields": {}
+    },
+    {
+      "name": "Scarecrow's Cowl",
+      "normalized_name": "scarecrowscowl",
+      "category": "clothing_coat",
+      "scrap_value": 8500,
+      "enhance_price": 0,
+      "non_transferable": true,
+      "page": "Coats",
+      "dismantle_yields": {}
+    },
+    {
+      "name": "Festive Plague Coat",
+      "normalized_name": "festiveplaguecoat",
+      "category": "clothing_coat",
+      "scrap_value": 8500,
+      "enhance_price": 0,
+      "non_transferable": true,
+      "page": "Coats",
+      "dismantle_yields": {}
+    },
+    {
+      "name": "Plague Seeker Coat",
+      "normalized_name": "plagueseekercoat",
+      "category": "clothing_coat",
+      "scrap_value": 8500,
+      "enhance_price": 0,
+      "non_transferable": true,
+      "page": "Coats",
+      "dismantle_yields": {}
+    },
+    {
+      "name": "Heartbreaker Jacket",
+      "normalized_name": "heartbreakerjacket",
+      "category": "clothing_coat",
+      "scrap_value": 8500,
+      "enhance_price": 0,
+      "non_transferable": true,
+      "page": "Coats",
+      "dismantle_yields": {}
+    },
+    {
+      "name": "Vigilante Coat",
+      "normalized_name": "vigilantecoat",
+      "category": "clothing_coat",
+      "scrap_value": 50000,
+      "enhance_price": 0,
+      "non_transferable": true,
+      "page": "Coats",
+      "dismantle_yields": {}
+    },
+    {
+      "name": "Hemogothic Cape",
+      "normalized_name": "hemogothiccape",
+      "category": "clothing_coat",
+      "scrap_value": 50000,
+      "enhance_price": 0,
+      "non_transferable": true,
+      "page": "Coats",
+      "dismantle_yields": {}
+    },
+    {
+      "name": "Frostbite Jacket",
+      "normalized_name": "frostbitejacket",
+      "category": "clothing_coat",
+      "scrap_value": 49999,
+      "enhance_price": 0,
+      "non_transferable": true,
+      "page": "Coats",
+      "dismantle_yields": {}
+    },
+    {
+      "name": "Cottontail Coat",
+      "normalized_name": "cottontailcoat",
+      "category": "clothing_coat",
+      "scrap_value": 49999,
+      "enhance_price": 0,
+      "non_transferable": true,
+      "page": "Coats",
+      "dismantle_yields": {}
+    },
+    {
+      "name": "Corsair Coat",
+      "normalized_name": "corsaircoat",
+      "category": "clothing_coat",
+      "scrap_value": 50000,
+      "enhance_price": 0,
+      "non_transferable": true,
+      "page": "Coats",
+      "dismantle_yields": {}
+    },
+    {
+      "name": "Revenant Cape",
+      "normalized_name": "revenantcape",
+      "category": "clothing_coat",
+      "scrap_value": 50000,
+      "enhance_price": 0,
+      "non_transferable": true,
+      "page": "Coats",
+      "dismantle_yields": {}
+    },
+    {
+      "name": "Winterfall Coat",
+      "normalized_name": "winterfallcoat",
+      "category": "clothing_coat",
+      "scrap_value": 8500,
+      "enhance_price": 0,
+      "non_transferable": true,
+      "page": "Coats",
+      "dismantle_yields": {}
+    },
+    {
+      "name": "Voltguard Coat",
+      "normalized_name": "voltguardcoat",
+      "category": "clothing_coat",
+      "scrap_value": 39999,
+      "enhance_price": 0,
+      "non_transferable": true,
+      "page": "Coats",
+      "dismantle_yields": {}
+    },
+    {
+      "name": "Gunslinger Poncho",
+      "normalized_name": "gunslingerponcho",
+      "category": "clothing_coat",
+      "scrap_value": 49999,
+      "enhance_price": 0,
+      "non_transferable": true,
+      "page": "Coats",
+      "dismantle_yields": {}
+    },
+    {
+      "name": "Mangler Raincoat",
+      "normalized_name": "manglerraincoat",
+      "category": "clothing_coat",
+      "scrap_value": 49999,
+      "enhance_price": 0,
+      "non_transferable": true,
+      "page": "Coats",
+      "dismantle_yields": {}
+    },
+    {
+      "name": "Frostborn Cape",
+      "normalized_name": "frostborncape",
+      "category": "clothing_coat",
+      "scrap_value": 49999,
+      "enhance_price": 0,
+      "non_transferable": true,
+      "page": "Coats",
+      "dismantle_yields": {}
+    },
+    {
+      "name": "Thrasher Jacket",
+      "normalized_name": "thrasherjacket",
+      "category": "clothing_coat",
+      "scrap_value": 49999,
+      "enhance_price": 0,
+      "non_transferable": true,
+      "page": "Coats",
+      "dismantle_yields": {}
+    },
+    {
+      "name": "Furr Coat",
+      "normalized_name": "furrcoat",
+      "category": "clothing_coat",
+      "scrap_value": 1400,
+      "enhance_price": 0,
+      "non_transferable": false,
+      "page": "Coats",
       "dismantle_yields": {}
     }
   ]

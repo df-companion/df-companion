@@ -1399,3 +1399,116 @@ def test_watch_loot_loop_retriggers_when_searching_morphs_to_item_found() -> Non
     worker._loot_watch_wake.set()
     t.join(timeout=1.0)
     assert len(enqueued) == 2
+
+
+def test_df_items_includes_all_clothing_categories_with_scrap_values() -> None:
+    import json
+    from pathlib import Path
+
+    data = json.loads(Path("df_tracker/data/df_items.json").read_text(encoding="utf-8"))
+    items = data["items"] if isinstance(data, dict) else data
+    assert len(items) == data["item_count"]
+
+    by_cat: dict[str, list[dict]] = {}
+    for entry in items:
+        by_cat.setdefault(entry.get("category", ""), []).append(entry)
+
+    assert len(by_cat.get("clothing_basic", [])) >= 30
+    assert len(by_cat.get("clothing_coat", [])) >= 30
+    assert len(by_cat.get("clothing_headwear", [])) >= 120
+    assert all(e["scrap_value"] > 0 for e in by_cat["clothing_basic"])
+    assert all(e["scrap_value"] > 0 for e in by_cat["clothing_coat"])
+    assert all(not e.get("dismantle_yields") for e in by_cat["clothing_basic"])
+    assert all(not e.get("dismantle_yields") for e in by_cat["clothing_coat"])
+
+    names = {e["name"] for e in items}
+    for expected in ("Shirt", "Jacket", "Fur Coat", "Bandana"):
+        assert expected in names
+
+
+def test_snapshot_builder_polls_all_clothing_categories_on_low_volatility_tier() -> None:
+    import json
+    from pathlib import Path
+    from scripts.build_price_snapshot import (
+        ALWAYS_POLL_CATEGORIES,
+        LOW_VOLATILITY_INTERVAL_SECONDS,
+        _build_catalog_lookup,
+        _category_refresh_interval,
+    )
+
+    data = json.loads(Path("df_tracker/data/df_items.json").read_text(encoding="utf-8"))
+    items = data["items"] if isinstance(data, dict) else data
+    _, categories = _build_catalog_lookup(items)
+
+    for cat in ("clothing_basic", "clothing_coat", "clothing_headwear"):
+        assert cat in ALWAYS_POLL_CATEGORIES
+        assert cat in categories
+        assert _category_refresh_interval(cat) == LOW_VOLATILITY_INTERVAL_SECONDS
+
+
+def test_item_catalog_matches_clothing_color_prefixes_only_for_clothing() -> None:
+    from df_tracker.data.item_catalog import ItemCatalog
+
+    catalog = ItemCatalog()
+    for raw, expected in (
+        ("Jacket", "Jacket"),
+        ("Shirt", "Shirt"),
+        ("Bandana", "Bandana"),
+        ("Black Jacket", "Jacket"),
+        ("Dark Green Fur Coat", "Fur Coat"),
+        ("BLACKJACKET", "Jacket"),
+        ("REDSHIRT", "Shirt"),
+    ):
+        match = catalog.match(raw)
+        assert match is not None, raw
+        assert match.item.name == expected
+        assert match.match_type == "exact"
+        assert match.confidence == 1.0
+
+    non_clothing = catalog.match("Black Medkit")
+    assert non_clothing is None or non_clothing.item.name != "Medkit"
+
+
+def test_clothing_valuation_and_loot_verdict_threshold() -> None:
+    from df_tracker.core.models import LootKind, LootReading
+    from df_tracker.core.valuation import ValuationEngine, evaluate_loot_verdict
+    from df_tracker.data.item_catalog import ItemCatalog
+
+    catalog = ItemCatalog()
+    prices: dict[str, int] = {"Fur Coat": 25000}
+    engine = ValuationEngine(catalog=catalog, price_lookup=lambda name: prices.get(name))
+
+    jacket_entry = engine.valuate_reading(
+        LootReading(kind=LootKind.ITEM, item_name="Black Jacket", quantity=1),
+        timestamp=100.0,
+    )
+    assert jacket_entry.item_name == "Jacket"
+    assert jacket_entry.scrap_value == 275
+    label, state = evaluate_loot_verdict(
+        jacket_entry.best_value, jacket_entry.best_action, min_take_value=10_000
+    )
+    assert state == "skip"
+    assert label == "SKIP (< $10K)"
+
+    coat_entry = engine.valuate_reading(
+        LootReading(kind=LootKind.ITEM, item_name="Dark Green Fur Coat", quantity=1),
+        timestamp=101.0,
+    )
+    assert coat_entry.item_name == "Fur Coat"
+    assert coat_entry.best_value == 25000
+    label, state = evaluate_loot_verdict(
+        coat_entry.best_value, coat_entry.best_action, min_take_value=10_000
+    )
+    assert state == "take"
+    assert "TAKE (SELL" in label
+
+    scrap_engine = ValuationEngine(catalog=catalog, price_lookup=lambda _name: None)
+    scrap_entry = scrap_engine.valuate_reading(
+        LootReading(kind=LootKind.ITEM, item_name="Bandana", quantity=1),
+        timestamp=102.0,
+    )
+    label, state = evaluate_loot_verdict(
+        scrap_entry.best_value, scrap_entry.best_action, min_take_value=5_000
+    )
+    assert state == "take"
+    assert "TAKE (SCRAP" in label

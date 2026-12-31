@@ -34,7 +34,12 @@ def load_existing_snapshot(path: Path) -> dict:
     return data
 
 
-ALWAYS_POLL_CATEGORIES: tuple[str, ...] = ("implants",)
+ALWAYS_POLL_CATEGORIES: tuple[str, ...] = (
+    "implants",
+    "clothing_basic",
+    "clothing_coat",
+    "clothing_headwear",
+)
 HIGH_VOLATILITY_CATEGORIES: frozenset[str] = frozenset(
     {
         "ammo_grenade",

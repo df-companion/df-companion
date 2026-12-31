@@ -19,6 +19,35 @@ _OCR_HOMOGLYPH_TABLE = str.maketrans(
 )
 _YEAR_RE = re.compile(r"(?:19|20)\d{2}")
 _DIGIT_GROUP_RE = re.compile(r"\d+")
+_CLOTHING_COLOR_PREFIXES: tuple[str, ...] = (
+    "black",
+    "white",
+    "red",
+    "blue",
+    "green",
+    "yellow",
+    "brown",
+    "grey",
+    "gray",
+    "tan",
+    "khaki",
+    "camo",
+    "purple",
+    "pink",
+    "orange",
+    "olive",
+    "navy",
+    "dark",
+    "light",
+    "gold",
+    "silver",
+    "bloody",
+    "dirty",
+    "torn",
+)
+_CLOTHING_COLOR_PREFIXES_SORTED: tuple[str, ...] = tuple(
+    sorted(_CLOTHING_COLOR_PREFIXES, key=len, reverse=True)
+)
 
 
 class AliasStore(Protocol):
@@ -267,6 +296,15 @@ class ItemCatalog:
                 query=raw_text,
             )
 
+        clothing_item = self._match_clothing_color_variant(raw_text, norm_key)
+        if clothing_item is not None:
+            return CatalogMatch(
+                item=clothing_item,
+                match_type="exact",
+                confidence=1.0,
+                query=raw_text,
+            )
+
         cached = self._session_match_cache.get(norm_key)
         if cached is not None:
             return CatalogMatch(
@@ -355,4 +393,33 @@ class ItemCatalog:
                 self._session_match_cache[norm_key] = result
             return result
 
+        return None
+
+    def _match_clothing_color_variant(
+        self, raw_text: str, norm_key: str
+    ) -> Optional[CatalogItem]:
+        tokens = _WHITESPACE_RE.sub(" ", raw_text.strip().lower()).split(" ")
+        for strip_count in (1, 2):
+            if len(tokens) > strip_count and all(
+                tok in _CLOTHING_COLOR_PREFIXES for tok in tokens[:strip_count]
+            ):
+                rem_key = normalize_item_key(" ".join(tokens[strip_count:]))
+                if len(rem_key) >= 4:
+                    cand = self._by_normalized.get(rem_key)
+                    if cand is not None and cand.category.startswith("clothing_"):
+                        return cand
+
+        rem = norm_key
+        for _ in range(2):
+            matched_prefix = ""
+            for prefix in _CLOTHING_COLOR_PREFIXES_SORTED:
+                if rem.startswith(prefix) and len(rem) - len(prefix) >= 4:
+                    matched_prefix = prefix
+                    break
+            if not matched_prefix:
+                break
+            rem = rem[len(matched_prefix) :]
+            cand = self._by_normalized.get(rem)
+            if cand is not None and cand.category.startswith("clothing_"):
+                return cand
         return None
