@@ -433,10 +433,11 @@ class RapidOcrEngine:
     ) -> tuple[Optional[OutpostSidebarReading], OcrResult]:
         pil_img = _coerce_pil_image(image)
         if self._enable_preprocessing and pil_img.width >= 240 and pil_img.height >= 200:
-            fast_res = self._run_ocr_on_prepared(
-                preprocess_hud_crop(pil_img, scale=1, auto_threshold=False, pad=8),
-                joiner="\n",
-            )
+            scaled = pil_img
+            if pil_img.width > 240:
+                scaled_h = max(1, int(round(pil_img.height * (240.0 / pil_img.width))))
+                scaled = pil_img.resize((240, scaled_h), Image.Resampling.BILINEAR)
+            fast_res = self._run_ocr_on_prepared(scaled, joiner="\n")
             if fast_res.text:
                 fast_parsed = parse_outpost_sidebar(fast_res.text)
                 if fast_parsed is not None and (
@@ -617,6 +618,12 @@ class CaptureWorker:
         self._last_boost_mask: Optional[np.ndarray] = None
         self._last_boost_reading: Optional[ExpBoostReading] = None
         self._last_boost_text: str = ""
+        self._last_outpost_gray: Optional[np.ndarray] = None
+        self._last_outpost_ocr_at: float = 0.0
+        self._last_outpost_reading: Optional[OutpostSidebarReading] = None
+        self._last_outpost_text: str = ""
+        self._last_probe_sidebar_gray: Optional[np.ndarray] = None
+        self._outpost_probe_failures: int = 0
 
     @property
     def status(self) -> str:
@@ -651,7 +658,30 @@ class CaptureWorker:
         self._last_boost_mask = None
         self._last_boost_reading = None
         self._last_boost_text = ""
+        self._last_outpost_gray = None
+        self._last_outpost_ocr_at = 0.0
+        self._last_outpost_reading = None
+        self._last_outpost_text = ""
+        self._last_probe_sidebar_gray = None
+        self._outpost_probe_failures = 0
         self._xp_absent_streak = 0
+
+    def _read_outpost_sidebar_cached(
+        self, sidebar_crop: Image.Image, now: float
+    ) -> tuple[Optional[OutpostSidebarReading], str]:
+        sidebar_gray = to_diff_gray(sidebar_crop)
+        if (
+            self._last_outpost_gray is not None
+            and (now - self._last_outpost_ocr_at) < 30.0
+            and frame_diff_score(self._last_outpost_gray, sidebar_gray) < 0.005
+        ):
+            return self._last_outpost_reading, self._last_outpost_text
+        reading, res = self._ocr_engine.read_outpost_sidebar(sidebar_crop)
+        self._last_outpost_gray = sidebar_gray
+        self._last_outpost_ocr_at = now
+        self._last_outpost_reading = reading
+        self._last_outpost_text = res.text
+        return reading, res.text
 
     def set_regions(self, regions: Mapping[str, NormalizedRegion]) -> None:
         with self._config_lock:
@@ -984,10 +1014,10 @@ class CaptureWorker:
             sidebar_crop = self._grabber.grab_region(
                 window.client_rect, regions["outpost_sidebar"]
             )
-            outpost_reading, sidebar_res = self._ocr_engine.read_outpost_sidebar(
-                sidebar_crop
+            outpost_reading, sidebar_text = self._read_outpost_sidebar_cached(
+                sidebar_crop, now
             )
-            raw_texts["outpost_sidebar"] = sidebar_res.text
+            raw_texts["outpost_sidebar"] = sidebar_text
             if outpost_reading is not None:
                 xp_reading = outpost_reading.to_xp_reading()
                 if outpost_reading.cash is not None:
@@ -1057,24 +1087,44 @@ class CaptureWorker:
             # an expensive Outpost sidebar OCR pass.
             if xp_reading is not None:
                 self._xp_absent_streak = 0
+                self._outpost_probe_failures = 0
+                self._last_probe_sidebar_gray = None
             else:
                 self._xp_absent_streak += 1
             if (
-                self._xp_absent_streak >= 3
+                window.is_foreground
+                and self._xp_absent_streak >= 3
                 and "outpost_sidebar" in regions
                 and now >= self._next_outpost_probe_at
             ):
-                self._next_outpost_probe_at = now + 8.0
                 sidebar_crop = self._grabber.grab_region(
                     window.client_rect, regions["outpost_sidebar"]
                 )
-                probed, probed_res = self._ocr_engine.read_outpost_sidebar(sidebar_crop)
-                if probed is not None and (
-                    probed.outpost_under_attack
-                    or (probed.level is not None and probed.current_xp is not None)
-                ):
-                    outpost_reading = probed
-                    raw_texts["outpost_sidebar"] = probed_res.text
+                probe_gray = to_diff_gray(sidebar_crop)
+                is_static = (
+                    self._last_probe_sidebar_gray is not None
+                    and frame_diff_score(self._last_probe_sidebar_gray, probe_gray) < 0.015
+                )
+                self._last_probe_sidebar_gray = probe_gray
+                if is_static:
+                    probed, probed_text = self._read_outpost_sidebar_cached(
+                        sidebar_crop, now
+                    )
+                    if probed is not None and (
+                        probed.outpost_under_attack
+                        or (probed.level is not None and probed.current_xp is not None)
+                    ):
+                        outpost_reading = probed
+                        raw_texts["outpost_sidebar"] = probed_text
+                        self._outpost_probe_failures = 0
+                        self._next_outpost_probe_at = now + 8.0
+                    else:
+                        self._outpost_probe_failures += 1
+                        backoff = min(
+                            30.0,
+                            8.0 * (2 ** min(self._outpost_probe_failures - 1, 2)),
+                        )
+                        self._next_outpost_probe_at = now + backoff
 
         if self._loot_watch_thread is None:
             manual_trigger = self._manual_loot_event.is_set()

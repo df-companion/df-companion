@@ -149,3 +149,116 @@ def test_app_bring_to_front_and_ensure_windows_on_screen() -> None:
         assert tracker._settings["overlay_pos"] is None
     finally:
         tracker.shutdown()
+
+
+def test_capture_worker_caches_outpost_sidebar_and_skips_unfocused_probe() -> None:
+    from PIL import Image
+    from df_tracker.capture.ocr_engine import CaptureWorker, OcrResult
+    from df_tracker.capture.screen_grabber import NormalizedRegion
+    from df_tracker.capture.win32_window import KeyReleasePoller, WindowInfo, WindowRect
+
+    class _FakeHelper:
+        def __init__(self) -> None:
+            self.is_fg = True
+            self.backend = self
+
+        def find_game_window(self) -> WindowInfo:
+            rect = WindowRect(0, 0, 1920, 1080)
+            return WindowInfo(
+                hwnd=1,
+                title="Dead Frontier",
+                process_name="DeadFrontier.exe",
+                pid=100,
+                client_rect=rect,
+                window_rect=rect,
+                is_foreground=self.is_fg,
+                is_visible=True,
+            )
+
+        def is_key_down(self, _vk: int) -> bool:
+            return False
+
+        def create_key_poller(self, **_kw) -> KeyReleasePoller:
+            return KeyReleasePoller(backend=self)
+
+    class _FakeGrabber:
+        def __init__(self) -> None:
+            self.img = Image.new("RGB", (320, 320), (20, 20, 20))
+
+        def grab_region(self, _rect: WindowRect, _reg: NormalizedRegion) -> Image.Image:
+            return self.img
+
+        def close(self) -> None:
+            pass
+
+    class _CountingOcr:
+        def __init__(self) -> None:
+            self.sidebar_calls = 0
+
+        def read_xp(self, _img: Image.Image):
+            return None, OcrResult(text="", confidence=0.0, lines=())
+
+        def read_cash(self, _img: Image.Image):
+            return None, OcrResult(text="", confidence=0.0, lines=())
+
+        def read_loot(self, _img: Image.Image):
+            return None, OcrResult(text="", confidence=0.0, lines=())
+
+        def read_exp_boost(self, _img: Image.Image):
+            return None, OcrResult(text="", confidence=0.0, lines=())
+
+        def read_outpost_sidebar(self, _img: Image.Image):
+            self.sidebar_calls += 1
+            return None, OcrResult(text="sidebar", confidence=0.5, lines=())
+
+    now = [100.0]
+    helper = _FakeHelper()
+    grabber = _FakeGrabber()
+    ocr = _CountingOcr()
+    worker = CaptureWorker(
+        window_helper=helper,
+        grabber=grabber,
+        ocr_engine=ocr,
+        regions={
+            "xp": NormalizedRegion(0.0, 0.0, 0.1, 0.05),
+            "outpost_sidebar": NormalizedRegion(0.0, 0.2, 0.2, 0.4),
+        },
+        clock=lambda: now[0],
+        outpost_mode=True,
+    )
+    worker.poll_once()
+    now[0] += 1.0
+    worker.poll_once()
+    assert ocr.sidebar_calls == 1
+
+    worker.set_outpost_mode(False)
+    worker._reset_ocr_caches()
+    worker._next_outpost_probe_at = 0.0
+    helper.is_fg = False
+    for _ in range(4):
+        now[0] += 1.0
+        worker.poll_once()
+    assert ocr.sidebar_calls == 1
+
+    helper.is_fg = True
+    for brightness in (20, 140, 30, 180, 60):
+        grabber.img = Image.new("RGB", (320, 320), (brightness, brightness, brightness))
+        now[0] += 1.0
+        worker.poll_once()
+    assert ocr.sidebar_calls == 1
+
+    now[0] += 1.0
+    worker.poll_once()
+    assert ocr.sidebar_calls == 2
+    assert worker._outpost_probe_failures == 1
+    assert worker._next_outpost_probe_at == now[0] + 8.0
+
+    grabber.img = Image.new("RGB", (320, 320), (200, 200, 200))
+    now[0] += 9.0
+    worker.poll_once()
+    assert ocr.sidebar_calls == 2
+    now[0] += 1.0
+    worker.poll_once()
+    assert ocr.sidebar_calls == 3
+    assert worker._outpost_probe_failures == 2
+    assert worker._next_outpost_probe_at == now[0] + 16.0

@@ -1256,7 +1256,7 @@ def test_read_outpost_sidebar_uses_native_scale_on_large_crop() -> None:
     engine._run_ocr_on_prepared = _fake_run
     img = Image.new("RGB", (410, 415), (20, 20, 20))
     engine.read_outpost_sidebar(img)
-    assert captured_sizes == [(426, 431)]
+    assert captured_sizes == [(240, 243)]
 
 
 def test_loot_queue_emits_idle_on_unparsed_auto_crop_and_verdict_when_paused(
