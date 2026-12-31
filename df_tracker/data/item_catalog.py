@@ -13,8 +13,12 @@ DEFAULT_CATALOG_PATH = Path(__file__).resolve().parent / "df_items.json"
 _NON_ALNUM_RE = re.compile(r"[^a-z0-9]+")
 _WHITESPACE_RE = re.compile(r"\s+")
 
-# DF1 bitmap font commonly confuses l/I/1 and O/0 in loot popups.
-_OCR_HOMOGLYPH_TABLE = str.maketrans({"l": "1", "i": "1", "o": "0"})
+# DF1 bitmap font commonly confuses l/I/1, O/0, S/5, B/8, and rn/m in loot popups.
+_OCR_HOMOGLYPH_TABLE = str.maketrans(
+    {"l": "1", "i": "1", "o": "0", "s": "5", "b": "8"}
+)
+_YEAR_RE = re.compile(r"(?:19|20)\d{2}")
+_DIGIT_GROUP_RE = re.compile(r"\d+")
 
 
 class AliasStore(Protocol):
@@ -36,7 +40,19 @@ def normalize_item_key(text: str) -> str:
 
 
 def _ocr_fold(normalized_key: str) -> str:
-    return normalized_key.translate(_OCR_HOMOGLYPH_TABLE)
+    return normalized_key.replace("rn", "m").translate(_OCR_HOMOGLYPH_TABLE)
+
+
+def _extract_years(norm_key: str) -> tuple[str, ...]:
+    return tuple(_YEAR_RE.findall(norm_key))
+
+
+def _extract_numeric_signature(norm_key: str) -> tuple[str, ...]:
+    # Undo OCR letter/digit confusions (0->o, 1->i) strictly when adjacent to letters
+    # so "CHRISTMASST0CKING2024" keeps signature ("2024",) instead of ("0", "2024").
+    cleaned = re.sub(r"(?<=[a-z])0|0(?=[a-z])", "o", norm_key)
+    cleaned = re.sub(r"(?<=[a-z])1|1(?=[a-z])", "i", cleaned)
+    return tuple(_DIGIT_GROUP_RE.findall(cleaned))
 
 
 def _levenshtein_distance(a: str, b: str) -> int:
@@ -70,6 +86,7 @@ class ItemCatalog:
         self._by_normalized: dict[str, CatalogItem] = {}
         self._by_ocr_folded: dict[str, list[CatalogItem]] = {}
         self._aliases: dict[str, str] = {}
+        self._session_match_cache: dict[str, CatalogMatch] = {}
 
         loaded_items = (
             list(items)
@@ -143,8 +160,36 @@ class ItemCatalog:
             return None
         return self._by_normalized.get(norm)
 
+    def register_market_names(self, names: Iterable[str]) -> int:
+        preferred: dict[str, str] = {}
+        for raw_name in names:
+            clean = str(raw_name or "").strip()
+            if not clean:
+                continue
+            norm = normalize_item_key(clean)
+            if not norm or norm in self._by_normalized:
+                continue
+            prev = preferred.get(norm)
+            if prev is None or (prev.isupper() and not clean.isupper()):
+                preferred[norm] = clean
+        added = 0
+        for norm, display_name in preferred.items():
+            self._index_item(
+                CatalogItem(
+                    name=display_name,
+                    normalized_name=norm,
+                    category="market",
+                    scrap_value=0,
+                )
+            )
+            added += 1
+        if added > 0:
+            self._session_match_cache.clear()
+        return added
+
     def reload_aliases(self) -> None:
         self._aliases.clear()
+        self._session_match_cache.clear()
         if self._db is None:
             return
         for record in self._db.list_ocr_aliases():
@@ -165,6 +210,7 @@ class ItemCatalog:
         catalog_item = self.get_item(cleaned_target)
         resolved_name = catalog_item.name if catalog_item is not None else cleaned_target
         self._aliases[alias_key] = resolved_name
+        self._session_match_cache.clear()
         if self._db is not None:
             self._db.upsert_ocr_alias(alias_key, resolved_name, timestamp=timestamp)
         return resolved_name
@@ -172,6 +218,7 @@ class ItemCatalog:
     def remove_alias(self, raw_text: str) -> bool:
         alias_key = normalize_alias_key(raw_text)
         removed = self._aliases.pop(alias_key, None) is not None
+        self._session_match_cache.clear()
         if self._db is not None:
             removed = self._db.delete_ocr_alias(alias_key) or removed
         return removed
@@ -220,12 +267,25 @@ class ItemCatalog:
                 query=raw_text,
             )
 
+        cached = self._session_match_cache.get(norm_key)
+        if cached is not None:
+            return CatalogMatch(
+                item=cached.item,
+                match_type=cached.match_type,
+                confidence=cached.confidence,
+                query=raw_text,
+            )
+
+        query_years = _extract_years(norm_key)
+        query_digits = _extract_numeric_signature(norm_key)
         folded_key = _ocr_fold(norm_key)
         folded_candidates = self._by_ocr_folded.get(folded_key)
         if folded_candidates:
             best_item: Optional[CatalogItem] = None
             best_raw_ratio = 0.0
             for candidate in folded_candidates:
+                if query_years and _extract_years(candidate.normalized_name) != query_years:
+                    continue
                 raw_ratio = SequenceMatcher(
                     None, norm_key, candidate.normalized_name
                 ).ratio()
@@ -234,12 +294,15 @@ class ItemCatalog:
                     best_item = candidate
             if best_item is not None and best_raw_ratio >= 0.65:
                 confidence = round(min(0.97, 0.80 + 0.17 * best_raw_ratio), 4)
-                return CatalogMatch(
+                result = CatalogMatch(
                     item=best_item,
                     match_type="fuzzy",
                     confidence=confidence,
                     query=raw_text,
                 )
+                if confidence >= 0.88:
+                    self._session_match_cache[norm_key] = result
+                return result
 
         if len(norm_key) < 3:
             return None
@@ -256,12 +319,19 @@ class ItemCatalog:
             if shorter / longer < 0.65:
                 continue
 
-            raw_ratio = SequenceMatcher(None, norm_key, cand_norm).ratio()
-            if raw_ratio < 0.70:
+            # Year & model-number guards prevent collapsing e.g. 2024 stockings into 2025 or generic.
+            cand_years = _extract_years(cand_norm)
+            if query_years != cand_years:
+                continue
+            cand_digits = _extract_numeric_signature(cand_norm)
+            if query_digits and cand_digits and query_digits != cand_digits:
                 continue
 
+            raw_ratio = SequenceMatcher(None, norm_key, cand_norm).ratio()
             cand_folded = _ocr_fold(cand_norm)
             folded_ratio = SequenceMatcher(None, folded_key, cand_folded).ratio()
+            if raw_ratio < 0.70 and folded_ratio < 0.85:
+                continue
             score = max(raw_ratio, folded_ratio * 0.97)
 
             if shorter <= 5:
@@ -275,11 +345,14 @@ class ItemCatalog:
                 best_fuzzy = candidate
 
         if best_fuzzy is not None:
-            return CatalogMatch(
+            result = CatalogMatch(
                 item=best_fuzzy,
                 match_type="fuzzy",
                 confidence=round(min(0.99, best_score), 4),
                 query=raw_text,
             )
+            if result.confidence >= 0.88:
+                self._session_match_cache[norm_key] = result
+            return result
 
         return None

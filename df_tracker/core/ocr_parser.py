@@ -390,12 +390,12 @@ _LOOT_COLOR_TAG_RE = re.compile(
     re.IGNORECASE,
 )
 _LOOT_CRAFT_PREFIX_RE = re.compile(
-    r"^(?:\+[1-3]\s+|\d+\s*/\s*\d+(?:\s*/\s*\d+)?\s+)?(?:master\s*craft(?:ed|eo|e0)|god\s*craft(?:ed|eo|e0))\s+|"
-    r"^(?:\+[1-3]\s+|\d+\s*/\s*\d+(?:\s*/\s*\d+)?\s+)",
+    r"^(?:\+[1-3]\s*|\d+\s*/\s*\d+(?:\s*/\s*\d+)?\s*)?(?:master\s*craft(?:ed|eo|e0)|god\s*craft(?:ed|eo|e0))\s*|"
+    r"^(?:\+[1-3]\s*|\d+\s*/\s*\d+(?:\s*/\s*\d+)?\s*)",
     re.IGNORECASE,
 )
-_LOOT_GODCRAFT_RE = re.compile(r"\bgod\s*craft(?:ed|eo|e0)?\b", re.IGNORECASE)
-_LOOT_MASTERCRAFT_RE = re.compile(r"\bmaster\s*craft(?:ed|eo|e0)?\b", re.IGNORECASE)
+_LOOT_GODCRAFT_RE = re.compile(r"god\s*craft(?:ed|eo|e0)", re.IGNORECASE)
+_LOOT_MASTERCRAFT_RE = re.compile(r"master\s*craft(?:ed|eo|e0)", re.IGNORECASE)
 _LOOT_WEAPON_STATS_RE = re.compile(
     r"(?<![\d/])(\d{1,2})\s*/\s*(\d{1,2})\s*/\s*(\d{1,2})(?![\d/])"
 )

@@ -1307,3 +1307,95 @@ def test_loot_queue_emits_idle_on_unparsed_auto_crop_and_verdict_when_paused(
         assert "Scanning" not in app.overlay._loot_verdict_label.text()
     finally:
         app.shutdown()
+
+
+def test_looks_like_loot_modal_accepts_tight_crop_with_colored_item_text() -> None:
+    import numpy as np
+    from df_tracker.capture.ocr_engine import _looks_like_loot_modal
+
+    gray = np.full((98, 398), 22, dtype=np.uint8)
+    gray[10:25, 130:260] = 235
+    gray[62:76, 120:270] = 155
+    assert _looks_like_loot_modal(gray) is True
+
+
+def test_read_loot_uses_native_scale_on_tight_crop_and_short_circuits_searching() -> None:
+    from PIL import Image
+    from df_tracker.capture.ocr_engine import OcrResult, RapidOcrEngine
+
+    calls: list[tuple[int, int]] = []
+    engine = RapidOcrEngine(
+        engine_factory=lambda: (lambda _img: ([], None)),
+        enable_preprocessing=True,
+    )
+
+    def _fake_run(prepared, joiner="\n"):
+        calls.append(prepared.size)
+        return OcrResult(text="SEARCHING...", confidence=0.95, lines=())
+
+    engine._run_ocr_on_prepared = _fake_run
+    reading, res = engine.read_loot(Image.new("RGB", (398, 98), (20, 20, 20)))
+    assert reading is None
+    assert res.text == "SEARCHING..."
+    assert calls == [(414, 114)]
+
+
+def test_to_hud_text_mask_ignores_background_changes() -> None:
+    from PIL import Image, ImageDraw
+    from df_tracker.capture.ocr_engine import frame_diff_score, to_hud_text_mask
+
+    img1 = Image.new("RGB", (120, 32), (10, 10, 10))
+    ImageDraw.Draw(img1).rectangle([20, 8, 80, 22], fill=(240, 240, 240))
+    img2 = Image.new("RGB", (120, 32), (95, 70, 50))
+    ImageDraw.Draw(img2).rectangle([20, 8, 80, 22], fill=(240, 240, 240))
+    assert frame_diff_score(to_hud_text_mask(img1), to_hud_text_mask(img2)) == 0.0
+
+
+def test_watch_loot_loop_retriggers_when_searching_morphs_to_item_found() -> None:
+    import threading
+    import time
+    from PIL import Image, ImageDraw
+    from df_tracker.capture.ocr_engine import CaptureWorker
+    from df_tracker.capture.screen_grabber import NormalizedRegion
+    from df_tracker.capture.win32_window import WindowRect
+
+    searching = Image.new("RGB", (398, 98), (20, 20, 20))
+    ImageDraw.Draw(searching).rectangle([120, 8, 280, 24], fill=(240, 240, 240))
+    ImageDraw.Draw(searching).rectangle([150, 62, 240, 76], fill=(160, 160, 160))
+
+    found = Image.new("RGB", (398, 98), (20, 20, 20))
+    ImageDraw.Draw(found).rectangle([120, 8, 280, 24], fill=(240, 240, 240))
+    ImageDraw.Draw(found).rectangle([60, 56, 338, 82], fill=(235, 235, 235))
+
+    now_val = [10.0]
+    current_img = [searching]
+    enqueued: list[float] = []
+
+    class _FakeGrabber:
+        def grab_region(self, _rect, _reg):
+            return current_img[0]
+
+    worker = CaptureWorker(
+        grabber=_FakeGrabber(),
+        ocr_engine=object(),
+        regions={"loot": NormalizedRegion(0.4, 0.35, 0.2, 0.09)},
+        clock=lambda: now_val[0],
+    )
+    worker._last_window_rect = WindowRect(0, 0, 1920, 1080)
+    worker._window_is_foreground = True
+    worker._enqueue_loot_crop = lambda ts, _crop, **_kw: enqueued.append(ts)
+
+    t = threading.Thread(target=worker._watch_loot_loop, daemon=True)
+    t.start()
+    worker._loot_watch_wake.set()
+    time.sleep(0.05)
+    assert len(enqueued) == 1
+
+    now_val[0] = 10.6
+    current_img[0] = found
+    worker._loot_watch_wake.set()
+    time.sleep(0.08)
+    worker._stop_event.set()
+    worker._loot_watch_wake.set()
+    t.join(timeout=1.0)
+    assert len(enqueued) == 2

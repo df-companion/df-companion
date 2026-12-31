@@ -97,7 +97,7 @@ def _default_rapidocr_factory() -> Any:
     return RapidOCR(
         det_limit_side_len=160,
         det_limit_type="min",
-        intra_op_num_threads=2,
+        intra_op_num_threads=1,
         inter_op_num_threads=1,
     )
 
@@ -277,10 +277,10 @@ class RapidOcrEngine:
             raw_res = self.read_text(pil_img, preprocess=False, joiner=" ")
             return parse_inner_city_xp(raw_res.text), raw_res
 
-        # Try white-text isolation first for latest-update Inner City HUD over textured 3D scenes,
-        # falling back to standard thresholding, soft contrast, and raw crop for dark/tinted HUDs.
+        # Try fast native-scale white-text isolation first (~190ms vs ~650ms upscaled),
+        # falling back to upscaled white/yellow/threshold/soft-contrast/raw for tricky HUDs.
         prep_steps: tuple[Callable[[], Image.Image], ...] = (
-            lambda: preprocess_white_hud_crop(pil_img),
+            lambda: preprocess_white_hud_crop(pil_img, scale=1, pad=8),
             lambda: preprocess_white_hud_crop(pil_img, include_yellow=True),
             lambda: self._preprocess_fn(pil_img),
             lambda: preprocess_hud_crop(pil_img, auto_threshold=False),
@@ -319,7 +319,18 @@ class RapidOcrEngine:
     def read_exp_boost(
         self, image: Union[Image.Image, np.ndarray]
     ) -> tuple[Optional[ExpBoostReading], OcrResult]:
-        return self._read_and_parse(image, parse_inner_city_boost, joiner="\n")
+        pil_img = _coerce_pil_image(image)
+        if self._enable_preprocessing and pil_img.width >= 180 and pil_img.height >= 50:
+            fast_res = self._run_ocr_on_prepared(
+                preprocess_hud_crop(pil_img, scale=1, auto_threshold=False, pad=8),
+                joiner="\n",
+            )
+            if fast_res.text:
+                parsed = parse_inner_city_boost(fast_res.text)
+                if parsed is not None:
+                    return parsed, fast_res
+            return None, fast_res
+        return self._read_and_parse(pil_img, parse_inner_city_boost, joiner="\n")
 
     def read_cash(
         self, image: Union[Image.Image, np.ndarray]
@@ -328,20 +339,28 @@ class RapidOcrEngine:
         if not self._enable_preprocessing:
             raw_res = self.read_text(pil_img, preprocess=False, joiner=" ")
             return parse_cash(raw_res.text), raw_res
+        if self.is_initialized:
+            mask = to_hud_text_mask(pil_img, include_yellow=True)
+            if int((mask > 0).sum()) < 4:
+                return None, OcrResult(text="", confidence=0.0, lines=())
+        fast_yellow = self._run_ocr_on_prepared(
+            preprocess_white_hud_crop(pil_img, scale=1, include_yellow=True, pad=8),
+            joiner=" ",
+        )
+        parsed_fast = parse_cash(fast_yellow.text)
+        if parsed_fast is not None and "$" in fast_yellow.text:
+            self._cash_miss_streak = 0
+            self._next_full_cash_retry_at = 0.0
+            return parsed_fast, fast_yellow
         now_mono = time.monotonic()
         if self._cash_miss_streak >= 2 and now_mono < self._next_full_cash_retry_at:
-            primary = self.read_text(pil_img, joiner=" ")
-            parsed = parse_cash(primary.text)
-            if parsed is not None:
-                self._cash_miss_streak = 0
-                self._next_full_cash_retry_at = 0.0
-            return parsed, primary
+            return None, fast_yellow
         parsed, res = self._read_and_parse(pil_img, parse_cash, joiner=" ")
         if parsed is not None:
             self._cash_miss_streak = 0
             self._next_full_cash_retry_at = 0.0
             return parsed, res
-        # Inner City Cash readout is yellow text over 3D terrain; fall back to yellow-text isolation.
+        # Inner City Cash readout is yellow text over 3D terrain; fall back to upscaled yellow isolation.
         yellow_res = self._run_ocr_on_prepared(
             preprocess_white_hud_crop(pil_img, include_yellow=True),
             joiner=" ",
@@ -371,14 +390,17 @@ class RapidOcrEngine:
     def _read_loot_impl(
         self, pil_img: Image.Image
     ) -> tuple[Optional[LootReading], OcrResult]:
-        # Full DF1 loot modals are already ~400px tall; 3x upscaling blows them up to >1300px
-        # and stalls ONNX for 1.6-2.1s. Native scale keeps the modal anchor crisp in ~70-300ms.
-        if self._enable_preprocessing and pil_img.width >= 260 and pil_img.height >= 200:
+        # Full DF1 loot modals (~400px tall) and tight top-text crops (398x98) are both crisp
+        # at native scale=1 (~60-150ms for tight crops vs 500-1600ms upscaled).
+        if self._enable_preprocessing and pil_img.width >= 180 and pil_img.height >= 50:
             fast_res = self._run_ocr_on_prepared(
                 preprocess_hud_crop(pil_img, scale=1, auto_threshold=False, pad=8),
                 joiner="\n",
             )
             if fast_res.text:
+                low = fast_res.text.lower()
+                if "searching" in low or "nothing found" in low or "found nothing" in low:
+                    return None, fast_res
                 fast_parsed = parse_loot_popup(fast_res.text)
                 if fast_parsed is not None:
                     return fast_parsed, fast_res
@@ -429,16 +451,39 @@ class RapidOcrEngine:
 # A key tap lasts roughly 80-150ms, far shorter than the OCR poll interval.
 KEY_SAMPLE_SECONDS = 0.025
 
-# Watch the loot box at 10 Hz so popups closed in <1s are still snapped and queued.
-LOOT_WATCH_SECONDS = 0.10
+# Watch the loot box at 8 Hz so popups closed in <1s are still snapped with lower grab CPU.
+LOOT_WATCH_SECONDS = 0.125
 LOOT_QUEUE_MAXSIZE = 8
 
 
-def _looks_like_loot_modal(gray: np.ndarray) -> bool:
-    """Cheap uint8 pre-check pinned against real DF1 crops.
+def to_hud_text_mask(
+    image: Union[Image.Image, np.ndarray],
+    *,
+    include_yellow: bool = False,
+) -> np.ndarray:
+    """Compact uint8 binary mask of bright HUD text pixels, ignoring dark/midtone 3D background."""
+    pil_img = _coerce_pil_image(image).convert("RGB")
+    if pil_img.width > 128 or pil_img.height > 48:
+        pil_img = pil_img.resize(
+            (min(128, pil_img.width), min(48, pil_img.height)),
+            Image.Resampling.BILINEAR,
+        )
+    arr = np.asarray(pil_img, dtype=np.uint8)
+    r, g, b = arr[:, :, 0], arr[:, :, 1], arr[:, :, 2]
+    white = (r >= 175) & (g >= 175) & (b >= 175)
+    if include_yellow:
+        yellow = (r >= 175) & (g >= 145) & (b <= 125)
+        mask = white | yellow
+    else:
+        mask = white
+    return (mask.astype(np.uint8)) * 255
 
-    Real ITEM FOUND modals have dark backdrop (>=35% <75) plus bright white text
-    in BOTH the upper third ('ITEM FOUND') and lower half ('YES [E]'/'NO [T]').
+
+def _looks_like_loot_modal(gray: np.ndarray) -> bool:
+    """Cheap uint8 pre-check pinned against real DF1 full and tight-header crops.
+
+    Real ITEM FOUND modals have dark backdrop (>=35% <75), bright white header text
+    ('ITEM FOUND', >=185), and item/button text (>=130 so grey/colored rarities pass).
     """
     if gray.size == 0 or gray.ndim != 2:
         return False
@@ -448,10 +493,10 @@ def _looks_like_loot_modal(gray: np.ndarray) -> bool:
     cx0, cx1 = w // 6, max(w // 6 + 1, (w * 5) // 6)
     top = gray[: max(1, h // 3), cx0:cx1]
     bot = gray[h // 2 :, cx0:cx1]
-    return int((top >= 185).sum()) >= 6 and int((bot >= 185).sum()) >= 4
+    return int((top >= 185).sum()) >= 6 and int((bot >= 130).sum()) >= 4
 
-# Boosts change rarely and each read costs a full OCR pass, so they are polled less often.
-BOOST_POLL_SECONDS = 5.0
+# Boosts change rarely and each read costs a full OCR pass, so poll sparsely.
+BOOST_POLL_SECONDS = 30.0
 
 
 class CaptureStatus(str, Enum):
@@ -551,6 +596,8 @@ class CaptureWorker:
         self._modal_open: bool = False
         self._modal_opened_at: float = 0.0
         self._modal_confirm_at: float = 0.0
+        self._modal_last_gray: Optional[np.ndarray] = None
+        self._modal_last_enqueued_at: float = 0.0
         self._decision_sent: bool = False
         self._prev_e_down: bool = False
         self._prev_t_down: bool = False
@@ -558,6 +605,7 @@ class CaptureWorker:
         self._crop_seq: int = 0
         self._next_boost_poll_at: float = 0.0
         self._next_outpost_probe_at: float = 0.0
+        self._xp_absent_streak: int = 0
         self._last_xp_gray: Optional[np.ndarray] = None
         self._last_xp_ocr_at: float = 0.0
         self._last_xp_reading: Optional[XpReading] = None
@@ -566,6 +614,9 @@ class CaptureWorker:
         self._last_cash_ocr_at: float = 0.0
         self._last_cash_reading: Optional[CashReading] = None
         self._last_cash_text: str = ""
+        self._last_boost_mask: Optional[np.ndarray] = None
+        self._last_boost_reading: Optional[ExpBoostReading] = None
+        self._last_boost_text: str = ""
 
     @property
     def status(self) -> str:
@@ -585,7 +636,10 @@ class CaptureWorker:
     def _reset_ocr_caches(self) -> None:
         self._last_loot_gray = None
         self._modal_open = False
+        self._modal_opened_at = 0.0
         self._modal_confirm_at = 0.0
+        self._modal_last_gray = None
+        self._modal_last_enqueued_at = 0.0
         self._last_xp_gray = None
         self._last_xp_ocr_at = 0.0
         self._last_xp_reading = None
@@ -594,6 +648,10 @@ class CaptureWorker:
         self._last_cash_ocr_at = 0.0
         self._last_cash_reading = None
         self._last_cash_text = ""
+        self._last_boost_mask = None
+        self._last_boost_reading = None
+        self._last_boost_text = ""
+        self._xp_absent_streak = 0
 
     def set_regions(self, regions: Mapping[str, NormalizedRegion]) -> None:
         with self._config_lock:
@@ -756,6 +814,8 @@ class CaptureWorker:
                         self._modal_open = True
                         self._modal_opened_at = now
                         self._modal_confirm_at = now + 0.15
+                        self._modal_last_gray = loot_gray
+                        self._modal_last_enqueued_at = now
                         self._decision_sent = False
                         self._prev_e_down = False
                         self._prev_t_down = False
@@ -763,9 +823,29 @@ class CaptureWorker:
                         self._enqueue_loot_crop(
                             now, loot_crop, manual_trigger=False, require_anchor=True
                         )
+                    elif (
+                        self._modal_last_gray is not None
+                        and (now - self._modal_last_enqueued_at) >= 0.25
+                        and frame_diff_score(self._modal_last_gray, loot_gray) >= 0.035
+                    ):
+                        # Re-trigger when SEARCHING... morphs into ITEM FOUND inside the same modal box.
+                        self._modal_last_gray = loot_gray
+                        self._modal_last_enqueued_at = now
+                        self._modal_opened_at = now
+                        self._modal_confirm_at = 0.0
+                        self._decision_sent = False
+                        self._enqueue_loot_crop(
+                            now,
+                            loot_crop,
+                            manual_trigger=False,
+                            require_anchor=True,
+                            emit_scanning=True,
+                        )
                     elif self._modal_confirm_at > 0.0 and now >= self._modal_confirm_at:
                         self._modal_confirm_at = 0.0
                         if self._last_loot_emitted_at < self._modal_opened_at:
+                            self._modal_last_gray = loot_gray
+                            self._modal_last_enqueued_at = now
                             self._enqueue_loot_crop(
                                 now,
                                 loot_crop,
@@ -778,6 +858,8 @@ class CaptureWorker:
                     self._modal_open = False
                     self._modal_opened_at = 0.0
                     self._modal_confirm_at = 0.0
+                    self._modal_last_gray = None
+                    self._modal_last_enqueued_at = 0.0
                     self._decision_sent = False
             except Exception as exc:
                 if self._on_error is not None:
@@ -916,7 +998,7 @@ class CaptureWorker:
         else:
             if "xp" in regions:
                 xp_crop = self._grabber.grab_region(window.client_rect, regions["xp"])
-                xp_gray = to_diff_gray(xp_crop)
+                xp_gray = to_hud_text_mask(xp_crop)
                 if (
                     self._last_xp_reading is not None
                     and self._last_xp_gray is not None
@@ -936,7 +1018,7 @@ class CaptureWorker:
                 cash_crop = self._grabber.grab_region(
                     window.client_rect, regions["cash"]
                 )
-                cash_gray = to_diff_gray(cash_crop)
+                cash_gray = to_hud_text_mask(cash_crop, include_yellow=True)
                 if (
                     self._last_cash_reading is not None
                     and self._last_cash_gray is not None
@@ -957,16 +1039,32 @@ class CaptureWorker:
                 boost_crop = self._grabber.grab_region(
                     window.client_rect, regions["boost"]
                 )
-                boost_reading, boost_res = self._ocr_engine.read_exp_boost(boost_crop)
-                raw_texts["boost"] = boost_res.text
-            # When Inner City XP disappears, probe the Outpost sidebar sparsely (every 4s)
-            # so returning to the Outpost is distinguished from simply opening Inventory.
+                boost_mask = to_hud_text_mask(boost_crop, include_yellow=True)
+                if (
+                    self._last_boost_reading is not None
+                    and self._last_boost_mask is not None
+                    and frame_diff_score(self._last_boost_mask, boost_mask) < 0.002
+                ):
+                    boost_reading = self._last_boost_reading
+                    raw_texts["boost"] = self._last_boost_text
+                else:
+                    boost_reading, boost_res = self._ocr_engine.read_exp_boost(boost_crop)
+                    raw_texts["boost"] = boost_res.text
+                    self._last_boost_mask = boost_mask
+                    self._last_boost_reading = boost_reading
+                    self._last_boost_text = boost_res.text
+            # Track consecutive missing Inner City XP reads so brief flickers never trigger
+            # an expensive Outpost sidebar OCR pass.
+            if xp_reading is not None:
+                self._xp_absent_streak = 0
+            else:
+                self._xp_absent_streak += 1
             if (
-                xp_reading is None
+                self._xp_absent_streak >= 3
                 and "outpost_sidebar" in regions
                 and now >= self._next_outpost_probe_at
             ):
-                self._next_outpost_probe_at = now + 4.0
+                self._next_outpost_probe_at = now + 8.0
                 sidebar_crop = self._grabber.grab_region(
                     window.client_rect, regions["outpost_sidebar"]
                 )

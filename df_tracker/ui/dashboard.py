@@ -2393,8 +2393,21 @@ class DashboardWindow(QMainWindow):
             align=Qt.AlignmentFlag.AlignCenter,
         )
 
-        name_display = f"{entry.item_name} ✓" if entry.corrected else entry.item_name
-        self._set_loot_cell(row_idx, 2, name_display)
+        if entry.corrected:
+            name_display = f"{entry.item_name} ✓"
+            name_tooltip = ""
+        elif (
+            entry.match_type == "fuzzy"
+            and 0.0 < entry.confidence < 0.90
+        ):
+            pct = int(round(entry.confidence * 100))
+            name_display = f"{entry.item_name} (~{pct}%)"
+            name_tooltip = "Fuzzy OCR match — click Fix if incorrect"
+        else:
+            name_display = entry.item_name
+            name_tooltip = ""
+        name_item = self._set_loot_cell(row_idx, 2, name_display)
+        name_item.setToolTip(name_tooltip)
         self._set_loot_cell(
             row_idx,
             3,

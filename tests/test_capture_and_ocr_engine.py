@@ -1035,10 +1035,10 @@ def test_capture_worker_polls_inner_city_boost_region_at_a_reduced_rate() -> Non
     assert second is not None and second.exp_boost is None
     assert "boost" not in second.raw_texts
 
-    now[0] += 5.0
+    now[0] += 30.0
     third = worker.poll_once()
     assert third is not None and third.exp_boost is not None
-    assert ocr.boost_calls == 2
+    assert ocr.boost_calls == 1
 
 
 def test_capture_worker_skips_boost_when_unconfigured_or_in_outpost_mode() -> None:
@@ -1396,14 +1396,17 @@ def test_rapid_ocr_xp_and_cash_backoff_on_consecutive_misses_and_normalized_dedu
     engine.read_xp(img)
     assert calls["n"] == 1
 
+    cash_img = Image.new("RGB", (120, 28), (15, 15, 15))
+    for px in range(10, 30):
+        cash_img.putpixel((px, 12), (240, 220, 60))
     calls["n"] = 0
-    engine.read_cash(img)
-    assert calls["n"] == 3
+    engine.read_cash(cash_img)
+    assert calls["n"] == 4
     calls["n"] = 0
-    engine.read_cash(img)
-    assert calls["n"] == 3
+    engine.read_cash(cash_img)
+    assert calls["n"] == 4
     calls["n"] = 0
-    engine.read_cash(img)
+    engine.read_cash(cash_img)
     assert calls["n"] == 1
 
     backend = FakeWin32Backend([_titled_window(1, "Dead Frontier", "DeadFrontier.exe")])

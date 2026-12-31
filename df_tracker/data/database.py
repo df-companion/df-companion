@@ -4,6 +4,7 @@ import csv
 from dataclasses import replace
 import json
 from pathlib import Path
+import re
 import sqlite3
 import time
 from typing import Any, Iterable, Optional, Union
@@ -136,6 +137,12 @@ CREATE TABLE IF NOT EXISTS settings (
 """
 
 
+def _compact_item_key(name: str) -> str:
+    lowered = str(name or "").strip().lower()
+    lowered = re.sub(r"(?<=[a-z])0|0(?=[a-z])", "o", lowered)
+    return re.sub(r"[^a-z0-9]", "", lowered)
+
+
 class Database:
     def __init__(self, db_path: Union[Path, str] = ":memory:") -> None:
         self.db_path: Union[Path, str] = (
@@ -152,6 +159,7 @@ class Database:
             self._conn.execute("PRAGMA temp_store = MEMORY")
             self._conn.execute("PRAGMA cache_size = -8000")
         self._init_schema()
+        self._price_compact_index: dict[str, dict[str, str]] = {}
 
     def _init_schema(self) -> None:
         with self._conn:
@@ -645,6 +653,7 @@ class Database:
                     """,
                     history_rows,
                 )
+        self._price_compact_index.clear()
         return len(rows)
 
     def upsert_price_cache(self, entry: PriceCacheRecord) -> PriceCacheRecord:
@@ -690,6 +699,7 @@ class Database:
                         int(entry.sample_count),
                     ),
                 )
+        self._price_compact_index.pop(entry.trade_zone, None)
         return entry
 
     def get_price_cache(
@@ -704,6 +714,34 @@ class Database:
                 "SELECT * FROM price_cache WHERE LOWER(item_name) = LOWER(?) AND trade_zone = ? LIMIT 1",
                 (item_name, trade_zone),
             ).fetchone()
+        if row is None:
+            target_key = _compact_item_key(item_name)
+            if target_key:
+                zone_index = self._price_compact_index.get(trade_zone)
+                if zone_index is None:
+                    zone_index = {}
+                    all_rows = self._conn.execute(
+                        "SELECT item_name, updated_at FROM price_cache WHERE trade_zone = ? ORDER BY updated_at ASC",
+                        (trade_zone,),
+                    ).fetchall()
+                    for r in all_rows:
+                        r_name = str(r["item_name"])
+                        ck = _compact_item_key(r_name)
+                        if not ck:
+                            continue
+                        prev = zone_index.get(ck)
+                        # Prefer Title/mixed-case canonical names over ALL-CAPS OCR keys.
+                        if prev is None or (prev.isupper() and not r_name.isupper()) or (
+                            prev.isupper() == r_name.isupper()
+                        ):
+                            zone_index[ck] = r_name
+                    self._price_compact_index[trade_zone] = zone_index
+                canonical = zone_index.get(target_key)
+                if canonical is not None:
+                    row = self._conn.execute(
+                        "SELECT * FROM price_cache WHERE item_name = ? AND trade_zone = ?",
+                        (canonical, trade_zone),
+                    ).fetchone()
         return self._row_to_price_cache(row) if row is not None else None
 
     def get_price_cache_summary(
@@ -743,6 +781,7 @@ class Database:
                 "DELETE FROM price_cache WHERE item_name = ? AND trade_zone = ?",
                 (item_name, trade_zone),
             )
+            self._price_compact_index.pop(trade_zone, None)
             return cursor.rowcount > 0
 
     @staticmethod

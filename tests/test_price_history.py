@@ -260,3 +260,107 @@ def test_market_search_filter_clears_stale_selection_and_allows_clicking_result(
         assert dash.market_items_table.currentRow() == 0
     finally:
         dash.close()
+
+
+def test_unified_catalog_fuzzy_matching_year_guard_and_session_cache() -> None:
+    from df_tracker.core.models import CatalogItem
+    from df_tracker.data.item_catalog import ItemCatalog
+
+    catalog = ItemCatalog(
+        items=[
+            CatalogItem(
+                name="Christmas Stocking",
+                normalized_name="christmasstocking",
+                category="misc",
+                scrap_value=0,
+            )
+        ]
+    )
+    added = catalog.register_market_names(
+        [
+            "CHRISTMAS GIFT 2016",
+            "Christmas Gift 2016",
+            "Christmas Stocking 2024",
+            "Christmas Stocking 2025",
+        ]
+    )
+    assert added == 3
+
+    m1 = catalog.match("CHRISTMASG1FT2016")
+    assert m1 is not None and m1.item.name == "Christmas Gift 2016"
+    m1_cached = catalog.match("CHRISTMASG1FT2016")
+    assert m1_cached is not None and m1_cached.item.name == "Christmas Gift 2016"
+
+    m2 = catalog.match("CHRISTMASST0CKlNG2024")
+    assert m2 is not None and m2.item.name == "Christmas Stocking 2024"
+
+    m3 = catalog.match("CHRISTMASST0CKING2029")
+    assert m3 is None
+
+
+def test_lookup_market_price_requests_canonical_only_and_loot_fuzzy_indicator(
+    tmp_path: Path,
+) -> None:
+    from df_tracker.app import DFTrackerApp
+    from df_tracker.core.models import SessionValuationSummary, ValuatedLootItem, ValuationAction
+
+    _ensure_qapp()
+    requested: list[tuple[str, str]] = []
+
+    class _FakeFetcher:
+        def request(self, item_name: str, trade_zone: str, force: bool = False) -> None:
+            requested.append((item_name, trade_zone))
+
+        def stop(self) -> None:
+            return None
+
+    app = DFTrackerApp(
+        db_path=tmp_path / "lookup_guard.db",
+        enable_network=False,
+        auto_start_worker=False,
+        enable_tray=False,
+        async_audio=False,
+    )
+    try:
+        app._price_fetcher = _FakeFetcher()
+        app.db.upsert_price_cache(
+            PriceCacheRecord(
+                item_name="Christmas Gift 2016",
+                trade_zone="Outpost Zone",
+                market_price=30_000,
+                min_price=30_000,
+                avg_price=35_000,
+                sample_count=3,
+                updated_at=1.0,
+            )
+        )
+        assert app._lookup_market_price("CHRISTMASGIFT2016") == 30_000
+        assert requested == [("Christmas Gift 2016", "Outpost Zone")]
+
+        requested.clear()
+        assert app._lookup_market_price("GARBLED_XYZ_999") is None
+        assert requested == []
+
+        entry = ValuatedLootItem(
+            timestamp=100.0,
+            item_name="Christmas Gift 2016",
+            quantity=1,
+            market_unit_price=30_000,
+            market_value=30_000,
+            best_value=30_000,
+            best_action=ValuationAction.SELL,
+            match_type="fuzzy",
+            confidence=0.84,
+        )
+        summary = SessionValuationSummary(
+            item_count=1,
+            market_sell_total=30_000,
+            best_loot_total=30_000,
+            best_combined_total=30_000,
+        )
+        app.dashboard.update_loot_entries([entry], summary, revision=1)
+        item = app.dashboard.loot_table.item(0, 2)
+        assert "(~84%)" in item.text()
+        assert "Fuzzy OCR match" in item.toolTip()
+    finally:
+        app.shutdown()

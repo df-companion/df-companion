@@ -414,7 +414,11 @@ class DFTrackerApp(QObject):
             and self._price_fetcher is not None
             and bool(self._settings.get("live_market_lookup", True))
         ):
-            self._price_fetcher.request(item_name, zone)
+            # Only request canonical Market or Catalog names, never raw unmatched OCR strings.
+            if record is not None:
+                self._price_fetcher.request(record.item_name, zone)
+            elif self.catalog.get_item(item_name) is not None:
+                self._price_fetcher.request(item_name, zone)
         return record.market_price if record is not None else None
 
     def _setup_capture_source(self) -> None:
@@ -728,11 +732,23 @@ class DFTrackerApp(QObject):
         rows.sort(key=lambda r: r[0].lower())
 
         distinct_items, total_points = self.db.get_price_history_summary(zone)
+        self.catalog.register_market_names([r[0] for r in rows])
         self.dashboard.set_market_items(
             rows,
             distinct_history_items=distinct_items,
             total_points=total_points,
         )
+        # Merge catalog + market names so seasonal/event items (e.g. Christmas Gift 2016)
+        # appear in the Loot Log Fix dropdown even if absent from df_items.json.
+        dropdown_by_key: dict[str, str] = {}
+        for item in self.catalog.all_items():
+            dropdown_by_key[item.name.lower()] = item.name
+        for m_name, _m_min, _m_cat in rows:
+            lk = m_name.lower()
+            prev = dropdown_by_key.get(lk)
+            if prev is None or (prev.isupper() and not m_name.isupper()):
+                dropdown_by_key[lk] = m_name
+        self.dashboard.set_catalog_item_names(sorted(dropdown_by_key.values()))
         selected = getattr(self.dashboard, "_market_selected_item", "")
         if selected:
             self._on_market_item_selected(

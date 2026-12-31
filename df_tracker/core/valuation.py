@@ -240,6 +240,8 @@ class ValuationEngine:
         market_unit: Optional[int] = None
         if item_name and len(item_name) <= 64:
             market_unit = self._lookup_market_price(item_name)
+        if market_unit is None and parsed_item_text and parsed_item_text != item_name and len(parsed_item_text) <= 64:
+            market_unit = self._lookup_market_price(parsed_item_text)
         market_total = market_unit * qty if market_unit is not None else 0
         best_value, best_action = determine_valuation_action(
             scrap_total=scrap_total,
