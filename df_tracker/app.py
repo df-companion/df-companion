@@ -1,17 +1,21 @@
 from __future__ import annotations
 
+from collections import deque
 import csv
 from dataclasses import replace
 from pathlib import Path
+import platform
 import sys
 import tempfile
 import time
 from typing import Any, Callable, Mapping, Optional, Union
 
 from PIL import Image
-from PySide6.QtCore import QCoreApplication, QObject, QPoint, QRect, QTimer, Signal
-from PySide6.QtGui import QGuiApplication
+from PySide6.QtCore import QCoreApplication, QObject, QPoint, QRect, QTimer, QUrl, Signal
+from PySide6.QtGui import QDesktopServices, QGuiApplication
 from PySide6.QtWidgets import QFileDialog
+
+from df_tracker import __version__
 
 from df_tracker.capture.ocr_engine import (
     CaptureEvent,
@@ -31,6 +35,10 @@ from df_tracker.capture.win32_window import (
     get_process_memory_mb,
     set_process_below_normal_priority,
     virtual_key_code,
+)
+from df_tracker.core.diagnostics import (
+    build_github_issue_url,
+    export_bug_report_zip,
 )
 from df_tracker.core.perf_monitor import PerfMonitor
 from df_tracker.core.tracer import SpanTracer
@@ -217,6 +225,7 @@ class DFTrackerApp(QObject):
             if str(resolved_db) == ":memory:"
             else Path(resolved_db).parent / "last_slow_traces.json"
         )
+        self._recent_errors: deque[str] = deque(maxlen=20)
 
         self.db = Database(resolved_db)
         self._settings = self._load_settings()
@@ -479,6 +488,8 @@ class DFTrackerApp(QObject):
         d.log_lag_spike_requested.connect(self.log_lag_spike)
         d.refresh_trace_requested.connect(self._refresh_flame_chart)
         d.export_trace_requested.connect(self.export_performance_trace)
+        d.export_bug_report_requested.connect(self.export_bug_report)
+        d.open_bug_issue_requested.connect(self.open_bug_report_issue)
 
         d.preset_timer_requested.connect(self.start_preset_timer)
         d.custom_timer_requested.connect(self.add_custom_timer)
@@ -1558,6 +1569,74 @@ class DFTrackerApp(QObject):
             self.tracer.recent_spans(80),
             self.tracer.bottleneck_summary(120),
         )
+
+    def record_error(self, message: str) -> None:
+        stamp = time.strftime("%Y-%m-%d %H:%M:%S", time.gmtime(float(self._clock())))
+        self._recent_errors.append(f"[{stamp} UTC] {message}")
+
+    def export_bug_report(
+        self,
+        include_last_crop: bool = False,
+        path: Optional[Union[str, Path]] = None,
+    ) -> Path:
+        base_dir = (
+            default_data_dir()
+            if str(self._db_path) == ":memory:"
+            else Path(self._db_path).parent
+        )
+        out_path = (
+            Path(path)
+            if path is not None
+            else base_dir / f"df_companion_bug_report_{int(self._clock())}.zip"
+        )
+        last_crop_path: Optional[str] = None
+        if include_last_crop:
+            for entry in reversed(self.valuation_engine.entries_view):
+                if entry.crop_path:
+                    last_crop_path = entry.crop_path
+                    break
+
+        display_info: dict[str, Any] = {}
+        screen = QGuiApplication.primaryScreen()
+        if screen is not None:
+            geom = screen.geometry()
+            display_info = {
+                "width": geom.width(),
+                "height": geom.height(),
+                "device_pixel_ratio": round(float(screen.devicePixelRatio()), 2),
+            }
+
+        diag_settings = dict(self._settings)
+        diag_settings["calibration_regions"] = {
+            k: v.to_dict() for k, v in self._load_capture_regions().items()
+        }
+
+        exported = export_bug_report_zip(
+            out_path,
+            app_version=__version__,
+            settings=diag_settings,
+            perf_snapshot=self.perf_monitor.snapshot(),
+            spikes=self.perf_monitor.spikes(),
+            tracer=self.tracer,
+            ocr_debug_lines=self.dashboard.ocr_debug_lines(limit=200),
+            recent_errors=list(self._recent_errors),
+            display_info=display_info,
+            include_last_crop=bool(include_last_crop),
+            last_crop_path=last_crop_path,
+        )
+        self.dashboard.set_bug_report_status(f"Exported sanitized bundle: {exported.name}")
+        return exported
+
+    def open_bug_report_issue(self) -> str:
+        os_summary = f"{platform.system()} {platform.release()}"
+        url = build_github_issue_url(
+            __version__,
+            os_summary,
+            self.tracer.bottleneck_summary(120),
+        )
+        if QGuiApplication.platformName().lower() != "offscreen":
+            QDesktopServices.openUrl(QUrl(url))
+        return url
 
     def export_performance_trace(self, path: Optional[Union[str, Path]] = None) -> Path:
         out_path = (

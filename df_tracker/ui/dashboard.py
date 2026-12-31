@@ -51,6 +51,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from df_tracker import __version__
 from df_tracker.capture.win32_window import WindowInfo, virtual_key_code
 from df_tracker.core.models import (
     LootEventRecord,
@@ -645,6 +646,8 @@ class DashboardWindow(QMainWindow):
     loot_key_changed = Signal(str)
     save_crops_changed = Signal(bool)
     hotkeys_applied = Signal(dict)
+    export_bug_report_requested = Signal(bool)
+    open_bug_issue_requested = Signal()
 
     minimized_to_tray = Signal()
 
@@ -1937,6 +1940,45 @@ class DashboardWindow(QMainWindow):
         hotkey_form.addRow("", hk_btn_row)
 
         layout.addWidget(hotkey_group)
+
+        diag_group = QGroupBox("Diagnostics && Support", container)
+        diag_layout = QVBoxLayout(diag_group)
+        diag_layout.setSpacing(6)
+        diag_note = QLabel(
+            f"DF Companion v{__version__} — Exports stay local and automatically scrub your Windows username and file paths.",
+            diag_group,
+        )
+        diag_note.setProperty("role", "muted")
+        diag_note.setWordWrap(True)
+        diag_layout.addWidget(diag_note)
+
+        self.bug_report_include_crop_checkbox = QCheckBox(
+            "Include last loot popup crop image in bug report", diag_group
+        )
+        self.bug_report_include_crop_checkbox.setChecked(False)
+        diag_layout.addWidget(self.bug_report_include_crop_checkbox)
+
+        diag_btn_row = QHBoxLayout()
+        diag_btn_row.setSpacing(8)
+        self.export_bug_report_button = QPushButton("Export Bug Report (.zip)", diag_group)
+        self.export_bug_report_button.setProperty("variant", "primary")
+        self.export_bug_report_button.clicked.connect(self._on_export_bug_report_clicked)
+        diag_btn_row.addWidget(self.export_bug_report_button)
+
+        self.open_bug_issue_button = QPushButton("Report Bug on GitHub", diag_group)
+        self.open_bug_issue_button.clicked.connect(self.open_bug_issue_requested.emit)
+        diag_btn_row.addWidget(self.open_bug_issue_button)
+        diag_btn_row.addStretch(1)
+        diag_layout.addLayout(diag_btn_row)
+
+        self.bug_report_status_label = QLabel(
+            "Ready to export a sanitized diagnostic bundle.", diag_group
+        )
+        self.bug_report_status_label.setProperty("role", "muted")
+        self.bug_report_status_label.setWordWrap(True)
+        diag_layout.addWidget(self.bug_report_status_label)
+        layout.addWidget(diag_group)
+
         layout.addStretch(1)
 
         for widget in (
@@ -1950,6 +1992,23 @@ class DashboardWindow(QMainWindow):
 
         scroll.setWidget(container)
         return scroll
+
+    def _on_export_bug_report_clicked(self) -> None:
+        checkbox = getattr(self, "bug_report_include_crop_checkbox", None)
+        include_crop = checkbox.isChecked() if checkbox is not None else False
+        self.export_bug_report_requested.emit(include_crop)
+
+    def ocr_debug_lines(self, limit: int = 200) -> list[str]:
+        log_widget = getattr(self, "ocr_debug_log", None)
+        if log_widget is None:
+            return []
+        lines = log_widget.toPlainText().splitlines()
+        return lines[-limit:] if limit > 0 else []
+
+    def set_bug_report_status(self, message: str) -> None:
+        lbl = getattr(self, "bug_report_status_label", None)
+        if lbl is not None:
+            lbl.setText(str(message))
 
     def _guard_wheel(self, widget: QWidget) -> None:
         widget.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
@@ -3019,6 +3078,10 @@ class DashboardWindow(QMainWindow):
         self.export_trace_button = QPushButton("Export Trace JSON", flame_page)
         self.export_trace_button.clicked.connect(self.export_trace_requested.emit)
         flame_bar.addWidget(self.export_trace_button)
+
+        self.perf_bug_report_button = QPushButton("Export Bug Report (.zip)", flame_page)
+        self.perf_bug_report_button.clicked.connect(self._on_export_bug_report_clicked)
+        flame_bar.addWidget(self.perf_bug_report_button)
 
         self.perf_bottleneck_label = QLabel("No trace spans recorded yet.", flame_page)
         self.perf_bottleneck_label.setProperty("role", "muted")

@@ -25,7 +25,7 @@ Write-Host "[DF Tracker] Building portable Windows bundle with PyInstaller..."
     --name "DF Tracker" `
     --icon "df_tracker/ui/assets/df_tracker.ico" `
     --add-data "df_tracker/ui/fonts/BebasNeue-Regular.ttf;df_tracker/ui/fonts" `
-    --add-data "df_tracker/ui/assets/df_tracker.ico;df_tracker/ui/assets" `
+    --add-data "df_tracker/ui/assets;df_tracker/ui/assets" `
     --add-data "df_tracker/data/df_items.json;df_tracker/data" `
     --collect-data rapidocr_onnxruntime `
     --collect-all onnxruntime `
@@ -54,4 +54,9 @@ if (Test-Path $zipPath) {
 
 Write-Host "[DF Tracker] Creating portable zip: $zipPath"
 Compress-Archive -Path $distDir -DestinationPath $zipPath -CompressionLevel Optimal
+$sha256Path = "$zipPath.sha256"
+$hash = (Get-FileHash -Path $zipPath -Algorithm SHA256).Hash.ToLowerInvariant()
+$zipFileName = Split-Path -Leaf $zipPath
+"$hash  $zipFileName" | Set-Content -Path $sha256Path -Encoding ascii
+Write-Host "[DF Tracker] Wrote checksum: $sha256Path"
 Write-Host "[DF Tracker] Done! Portable zip size: $([math]::Round((Get-Item $zipPath).Length / 1MB, 1)) MB"
