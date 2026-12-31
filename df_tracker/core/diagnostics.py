@@ -19,7 +19,7 @@ from df_tracker.core.perf_monitor import PerfSnapshot, SpikeEvent
 from df_tracker.core.tracer import SpanTracer
 
 DEFAULT_BUG_REPORT_ENDPOINT = (
-    "https://df-companion-reports.df-companion.workers.dev/report"
+    "https://df-companion-reports.1005904.workers.dev/report"
 )
 
 
