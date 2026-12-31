@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from dataclasses import dataclass
 import getpass
 import json
 import os
@@ -7,13 +8,28 @@ from pathlib import Path
 import platform
 import re
 import time
-from typing import Any, Mapping, Optional, Sequence
+from typing import Any, Callable, Mapping, Optional, Sequence
+import urllib.error
 import urllib.parse
+import urllib.request
 import zipfile
 
 from df_tracker import GITHUB_REPO_URL
 from df_tracker.core.perf_monitor import PerfSnapshot, SpikeEvent
 from df_tracker.core.tracer import SpanTracer
+
+DEFAULT_BUG_REPORT_ENDPOINT = (
+    "https://df-companion-reports.df-companion.workers.dev/report"
+)
+
+
+@dataclass(frozen=True)
+class BugReportSubmissionResult:
+    ok: bool
+    status_code: int
+    issue_url: str = ""
+    issue_number: Optional[int] = None
+    message: str = ""
 
 SAFE_DIAGNOSTIC_SETTING_KEYS: tuple[str, ...] = (
     "theme_id",
@@ -253,3 +269,183 @@ def export_bug_report_zip(
                 zf.write(crop_file, arcname="last_loot_crop.png")
 
     return out
+
+
+def build_bug_report_payload(
+    *,
+    title: str,
+    description: str,
+    steps: str = "",
+    app_version: str,
+    settings: Optional[Mapping[str, Any]] = None,
+    perf_snapshot: Optional[PerfSnapshot] = None,
+    spikes: Sequence[SpikeEvent] = (),
+    tracer: Optional[SpanTracer] = None,
+    ocr_debug_lines: Sequence[str] = (),
+    recent_errors: Sequence[str] = (),
+    display_info: Optional[Mapping[str, Any]] = None,
+    include_diagnostics: bool = True,
+    extra_redactions: Sequence[str] = (),
+) -> dict[str, Any]:
+    clean_title = sanitize_text(title, extra_redactions=extra_redactions).strip()[:140]
+    clean_desc = sanitize_text(description, extra_redactions=extra_redactions).strip()[:4000]
+    clean_steps = sanitize_text(steps, extra_redactions=extra_redactions).strip()[:2000]
+
+    payload: dict[str, Any] = {
+        "title": clean_title,
+        "description": clean_desc,
+        "steps": clean_steps,
+        "app_version": str(app_version),
+        "include_diagnostics": bool(include_diagnostics),
+    }
+
+    if include_diagnostics:
+        src_settings = dict(settings or {})
+        safe_settings = {
+            key: src_settings[key]
+            for key in SAFE_DIAGNOSTIC_SETTING_KEYS
+            if key in src_settings
+        }
+        payload["environment"] = sanitize_value(
+            {
+                "os": f"{platform.system()} {platform.release()} ({platform.version()})",
+                "python_version": platform.python_version(),
+                "architecture": platform.machine(),
+                "display": dict(display_info or {}),
+                "settings": safe_settings,
+            },
+            extra_redactions=extra_redactions,
+        )
+        perf_data: dict[str, Any] = {"snapshot": None, "spikes": []}
+        if perf_snapshot is not None:
+            perf_data["snapshot"] = {
+                "cpu_percent": perf_snapshot.cpu_percent,
+                "last_ocr_ms": perf_snapshot.last_ocr_ms,
+                "max_ocr_ms": perf_snapshot.max_ocr_ms,
+                "last_ui_ms": perf_snapshot.last_ui_ms,
+                "max_ui_ms": perf_snapshot.max_ui_ms,
+                "spike_count": perf_snapshot.spike_count,
+            }
+        perf_data["spikes"] = [
+            {
+                "elapsed_seconds": s.elapsed_seconds,
+                "kind": s.kind,
+                "cpu_percent": s.cpu_percent,
+                "memory_mb": s.memory_mb,
+                "ocr_ms": s.ocr_ms,
+                "ui_ms": s.ui_ms,
+                "verdict": s.verdict,
+            }
+            for s in list(spikes)[-20:]
+        ]
+        payload["performance"] = sanitize_value(perf_data, extra_redactions=extra_redactions)
+        if tracer is not None:
+            payload["bottleneck_summary"] = sanitize_text(
+                tracer.bottleneck_summary(120), extra_redactions=extra_redactions
+            )
+        payload["ocr_debug_lines"] = [
+            sanitize_text(line, extra_redactions=extra_redactions)[:300]
+            for line in list(ocr_debug_lines)[-80:]
+        ]
+        payload["recent_errors"] = [
+            sanitize_text(line, extra_redactions=extra_redactions)[:400]
+            for line in list(recent_errors)[-20:]
+        ]
+    return payload
+
+
+def submit_bug_report(
+    endpoint_url: str,
+    payload: Mapping[str, Any],
+    *,
+    app_version: str = "0.2.0",
+    timeout: float = 12.0,
+    opener: Optional[Callable[..., Any]] = None,
+) -> BugReportSubmissionResult:
+    url = str(endpoint_url or "").strip()
+    if not (url.startswith("https://") or url.startswith("http://")):
+        return BugReportSubmissionResult(
+            ok=False,
+            status_code=0,
+            message="Invalid bug report endpoint URL.",
+        )
+
+    body = json.dumps(dict(payload)).encode("utf-8")
+    req = urllib.request.Request(
+        url=url,
+        data=body,
+        headers={
+            "Content-Type": "application/json",
+            "Accept": "application/json",
+            "User-Agent": f"DFCompanion/{app_version}",
+        },
+        method="POST",
+    )
+    open_fn = opener or urllib.request.urlopen
+
+    try:
+        with open_fn(req, timeout=timeout) as resp:
+            status = int(getattr(resp, "status", 200))
+            raw = resp.read().decode("utf-8", errors="replace")
+    except urllib.error.HTTPError as exc:
+        status = int(exc.code)
+        raw = ""
+        try:
+            raw = exc.read().decode("utf-8", errors="replace") if exc.fp else ""
+        except Exception:
+            pass
+        if status == 429:
+            return BugReportSubmissionResult(
+                ok=False,
+                status_code=429,
+                message="Rate limit reached — please try again later or export a .zip.",
+            )
+        detail = ""
+        try:
+            parsed_err = json.loads(raw)
+            if isinstance(parsed_err, Mapping):
+                detail = str(parsed_err.get("error") or parsed_err.get("message") or "").strip()
+        except Exception:
+            pass
+        return BugReportSubmissionResult(
+            ok=False,
+            status_code=status,
+            message=detail or f"Submission failed (HTTP {status}). You can export a .zip instead.",
+        )
+    except Exception as exc:
+        return BugReportSubmissionResult(
+            ok=False,
+            status_code=0,
+            message=f"Could not reach bug report server ({type(exc).__name__}). Try Export Bug Report (.zip).",
+        )
+
+    if status not in (200, 201):
+        return BugReportSubmissionResult(
+            ok=False,
+            status_code=status,
+            message=f"Unexpected response (HTTP {status}). You can export a .zip instead.",
+        )
+
+    issue_url = ""
+    issue_number: Optional[int] = None
+    try:
+        data = json.loads(raw) if raw else {}
+        if isinstance(data, Mapping):
+            issue_url = str(data.get("issue_url") or "")
+            raw_num = data.get("issue_number")
+            if raw_num is not None:
+                issue_number = int(raw_num)
+    except Exception:
+        pass
+
+    if issue_number is not None:
+        msg = f"Report sent as Issue #{issue_number}."
+    else:
+        msg = "Report sent successfully."
+    return BugReportSubmissionResult(
+        ok=True,
+        status_code=status,
+        issue_url=issue_url,
+        issue_number=issue_number,
+        message=msg,
+    )

@@ -646,6 +646,7 @@ class DashboardWindow(QMainWindow):
     loot_key_changed = Signal(str)
     save_crops_changed = Signal(bool)
     hotkeys_applied = Signal(dict)
+    send_bug_report_dialog_requested = Signal()
     export_bug_report_requested = Signal(bool)
     open_bug_issue_requested = Signal()
 
@@ -1960,12 +1961,18 @@ class DashboardWindow(QMainWindow):
 
         diag_btn_row = QHBoxLayout()
         diag_btn_row.setSpacing(8)
+        self.send_bug_report_button = QPushButton("Send Bug Report", diag_group)
+        self.send_bug_report_button.setProperty("variant", "primary")
+        self.send_bug_report_button.clicked.connect(
+            self.send_bug_report_dialog_requested.emit
+        )
+        diag_btn_row.addWidget(self.send_bug_report_button)
+
         self.export_bug_report_button = QPushButton("Export Bug Report (.zip)", diag_group)
-        self.export_bug_report_button.setProperty("variant", "primary")
         self.export_bug_report_button.clicked.connect(self._on_export_bug_report_clicked)
         diag_btn_row.addWidget(self.export_bug_report_button)
 
-        self.open_bug_issue_button = QPushButton("Report Bug on GitHub", diag_group)
+        self.open_bug_issue_button = QPushButton("Open GitHub Issues", diag_group)
         self.open_bug_issue_button.clicked.connect(self.open_bug_issue_requested.emit)
         diag_btn_row.addWidget(self.open_bug_issue_button)
         diag_btn_row.addStretch(1)
@@ -3305,3 +3312,97 @@ class DashboardWindow(QMainWindow):
             self.minimized_to_tray.emit()
             return
         super().closeEvent(event)
+
+
+class BugReportDialog(QDialog):
+    submit_requested = Signal(str, str, str, bool)
+
+    def __init__(
+        self,
+        parent: Optional[QWidget] = None,
+        *,
+        theme: Union[str, ThemePalette] = DEFAULT_THEME_ID,
+    ) -> None:
+        super().__init__(parent)
+        self._theme = theme if isinstance(theme, ThemePalette) else get_theme(theme)
+        self.setWindowTitle("Send Bug Report")
+        self.setMinimumWidth(520)
+        self.setStyleSheet(build_dashboard_qss(self._theme, opacity=1.0))
+
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(16, 14, 16, 14)
+        layout.setSpacing(10)
+
+        intro = QLabel(
+            "No GitHub account required. Reports are sent anonymously via df-companion-bot "
+            "with your Windows username and file paths scrubbed automatically.",
+            self,
+        )
+        intro.setProperty("role", "muted")
+        intro.setWordWrap(True)
+        layout.addWidget(intro)
+
+        form = QFormLayout()
+        form.setSpacing(8)
+
+        self.title_input = QLineEdit(self)
+        self.title_input.setPlaceholderText(
+            "Short summary (e.g. Loot popup not detected in SEZ)"
+        )
+        self.title_input.setMaxLength(140)
+        form.addRow("Summary:", self.title_input)
+
+        self.description_input = QPlainTextEdit(self)
+        self.description_input.setPlaceholderText("What happened? What did you expect?")
+        self.description_input.setMaximumHeight(110)
+        form.addRow("Details:", self.description_input)
+
+        self.steps_input = QPlainTextEdit(self)
+        self.steps_input.setPlaceholderText("Steps to reproduce (optional)")
+        self.steps_input.setMaximumHeight(70)
+        form.addRow("Steps:", self.steps_input)
+
+        layout.addLayout(form)
+
+        self.include_diag_checkbox = QCheckBox(
+            "Attach sanitized diagnostics (version, OS, performance, last 80 OCR log lines)",
+            self,
+        )
+        self.include_diag_checkbox.setChecked(True)
+        layout.addWidget(self.include_diag_checkbox)
+
+        self.status_label = QLabel("", self)
+        self.status_label.setProperty("role", "muted")
+        self.status_label.setWordWrap(True)
+        layout.addWidget(self.status_label)
+
+        btn_row = QHBoxLayout()
+        btn_row.addStretch(1)
+        self.send_button = QPushButton("Send Report", self)
+        self.send_button.setProperty("variant", "primary")
+        self.send_button.clicked.connect(self._on_send_clicked)
+        btn_row.addWidget(self.send_button)
+
+        self.cancel_button = QPushButton("Cancel", self)
+        self.cancel_button.clicked.connect(self.reject)
+        btn_row.addWidget(self.cancel_button)
+        layout.addLayout(btn_row)
+
+    def _on_send_clicked(self) -> None:
+        title = self.title_input.text().strip()
+        description = self.description_input.toPlainText().strip()
+        steps = self.steps_input.toPlainText().strip()
+        if not title or not description:
+            self.status_label.setText("Please enter both a summary and details before sending.")
+            return
+        self.status_label.setText("Sending report...")
+        self.send_button.setEnabled(False)
+        self.submit_requested.emit(
+            title, description, steps, self.include_diag_checkbox.isChecked()
+        )
+
+    def show_submission_result(self, ok: bool, message: str) -> None:
+        self.status_label.setText(str(message))
+        self.send_button.setEnabled(not ok)
+        if ok:
+            self.cancel_button.setText("Close")

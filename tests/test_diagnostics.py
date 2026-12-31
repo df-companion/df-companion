@@ -8,10 +8,12 @@ import zipfile
 from PySide6.QtWidgets import QApplication
 
 from df_tracker.core.diagnostics import (
+    build_bug_report_payload,
     build_github_issue_url,
     export_bug_report_zip,
     sanitize_text,
     sanitize_value,
+    submit_bug_report,
 )
 from df_tracker.core.models import LootKind, LootReading
 from df_tracker.core.perf_monitor import PerfMonitor
@@ -133,10 +135,12 @@ def test_export_bug_report_zip_contents_sanitization_and_crop_opt_in(tmp_path: P
         assert "last_loot_crop.png" in zf.namelist()
 
 
-def test_dashboard_and_app_export_bug_report_and_issue_url(tmp_path: Path) -> None:
+def test_dashboard_and_app_export_bug_report_and_issue_url(tmp_path: Path, monkeypatch) -> None:
+    from PySide6.QtWidgets import QFileDialog
     from df_tracker.app import DFTrackerApp
 
     _ensure_qapp()
+    monkeypatch.setattr(QFileDialog, "getSaveFileName", lambda *_a, **_k: ("", ""))
     tracker = DFTrackerApp(
         db_path=":memory:",
         enable_network=False,
@@ -207,3 +211,171 @@ def test_repo_contains_no_hardcoded_user_home_paths() -> None:
                 if pattern.search(line):
                     hits.append(f"{rel}:{idx}")
     assert hits == [], f"Hardcoded user home path detected: {hits}"
+
+
+def test_build_bug_report_payload_sanitizes_and_respects_diagnostics_toggle() -> None:
+    win_path = "C:" + "\\Users\\sampleuser\\secret.log"
+    payload = build_bug_report_payload(
+        title=f"Bug in {win_path}",
+        description="x" * 5000,
+        steps="1. Open game",
+        app_version="0.2.0",
+        settings={"trade_zone": "Outpost Zone", "hidden_token": "nope"},
+        ocr_debug_lines=[f"line {i} {win_path}" for i in range(100)],
+        recent_errors=[f"err {win_path}"],
+        include_diagnostics=True,
+    )
+    assert "sampleuser" not in json.dumps(payload)
+    assert len(payload["description"]) == 4000
+    assert len(payload["ocr_debug_lines"]) == 80
+    assert payload["environment"]["settings"] == {"trade_zone": "Outpost Zone"}
+
+    minimal = build_bug_report_payload(
+        title="No diag",
+        description="Just text",
+        app_version="0.2.0",
+        include_diagnostics=False,
+    )
+    assert "environment" not in minimal
+    assert "ocr_debug_lines" not in minimal
+
+
+def test_submit_bug_report_handles_success_rate_limit_and_errors() -> None:
+    import io
+    import urllib.error
+
+    class _FakeResp:
+        def __init__(self, status: int, body: bytes) -> None:
+            self.status = status
+            self._body = body
+
+        def read(self) -> bytes:
+            return self._body
+
+        def __enter__(self) -> _FakeResp:
+            return self
+
+        def __exit__(self, *_args) -> bool:
+            return False
+
+    res_ok = submit_bug_report(
+        "https://example.invalid/report",
+        {"title": "t", "description": "d"},
+        opener=lambda _req, timeout=12.0: _FakeResp(
+            201,
+            json.dumps(
+                {
+                    "ok": True,
+                    "issue_number": 42,
+                    "issue_url": "https://github.com/df-companion/df-companion/issues/42",
+                }
+            ).encode("utf-8"),
+        ),
+    )
+    assert res_ok.ok is True
+    assert res_ok.issue_number == 42
+    assert "#42" in res_ok.message
+
+    def _raise_429(_req, timeout=12.0):
+        raise urllib.error.HTTPError(
+            "https://example.invalid/report", 429, "Too Many Requests", {}, io.BytesIO(b"")
+        )
+
+    res_429 = submit_bug_report(
+        "https://example.invalid/report",
+        {"title": "t", "description": "d"},
+        opener=_raise_429,
+    )
+    assert res_429.ok is False
+    assert res_429.status_code == 429
+    assert "Rate limit" in res_429.message
+
+    def _raise_net(_req, timeout=12.0):
+        raise urllib.error.URLError("offline")
+
+    res_net = submit_bug_report(
+        "https://example.invalid/report",
+        {"title": "t", "description": "d"},
+        opener=_raise_net,
+    )
+    assert res_net.ok is False
+    assert res_net.status_code == 0
+
+    res_bad_url = submit_bug_report("ftp://example.invalid/report", {})
+    assert res_bad_url.ok is False
+
+
+def test_bug_report_dialog_validation_and_app_save_as_and_submit(
+    tmp_path: Path, monkeypatch
+) -> None:
+    from PySide6.QtWidgets import QFileDialog
+    from df_tracker.app import DFTrackerApp
+    from df_tracker.ui.dashboard import BugReportDialog
+
+    _ensure_qapp()
+    dlg = BugReportDialog()
+    emitted: list[tuple[str, str, str, bool]] = []
+    dlg.submit_requested.connect(lambda t, d, s, i: emitted.append((t, d, s, i)))
+    dlg.send_button.click()
+    assert emitted == []
+    assert "summary" in dlg.status_label.text().lower()
+
+    dlg.title_input.setText("Crash on snip")
+    dlg.description_input.setPlainText("Window closed immediately")
+    dlg.steps_input.setPlainText("Open Calibrate")
+    dlg.send_button.click()
+    assert emitted == [("Crash on snip", "Window closed immediately", "Open Calibrate", True)]
+    assert dlg.send_button.isEnabled() is False
+    dlg.show_submission_result(True, "Report sent as Issue #7.")
+    assert dlg.cancel_button.text() == "Close"
+    dlg.close()
+
+    tracker = DFTrackerApp(
+        db_path=":memory:",
+        enable_network=False,
+        auto_start_worker=False,
+        enable_tray=False,
+        async_audio=False,
+    )
+    try:
+        monkeypatch.setattr(QFileDialog, "getSaveFileName", lambda *_a, **_k: ("", ""))
+        assert tracker._prompt_export_bug_report(False) is None
+
+        chosen_zip = tmp_path / "chosen_report.zip"
+        monkeypatch.setattr(
+            QFileDialog,
+            "getSaveFileName",
+            lambda *_a, **_k: (str(chosen_zip), "Zip Archives (*.zip)"),
+        )
+        saved = tracker._prompt_export_bug_report(False)
+        assert saved == chosen_zip
+        assert chosen_zip.exists()
+
+        class _OkResp:
+            status = 201
+
+            def read(self) -> bytes:
+                return json.dumps(
+                    {
+                        "ok": True,
+                        "issue_number": 9,
+                        "issue_url": "https://github.com/df-companion/df-companion/issues/9",
+                    }
+                ).encode("utf-8")
+
+            def __enter__(self) -> _OkResp:
+                return self
+
+            def __exit__(self, *_args) -> bool:
+                return False
+
+        res = tracker.submit_in_app_bug_report(
+            "OCR miss",
+            "Could not read item",
+            opener=lambda _req, timeout=12.0: _OkResp(),
+        )
+        assert res.ok is True
+        assert res.issue_number == 9
+        assert "#9" in tracker.dashboard.bug_report_status_label.text()
+    finally:
+        tracker.shutdown()

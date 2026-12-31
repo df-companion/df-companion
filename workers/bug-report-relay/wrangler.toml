@@ -1,0 +1,7 @@
+name = "df-companion-reports"
+main = "src/index.js"
+compatibility_date = "2026-01-01"
+
+[vars]
+GITHUB_OWNER = "df-companion"
+GITHUB_REPO = "df-companion"

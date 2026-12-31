@@ -7,6 +7,7 @@ from pathlib import Path
 import platform
 import sys
 import tempfile
+import threading
 import time
 from typing import Any, Callable, Mapping, Optional, Union
 
@@ -37,8 +38,12 @@ from df_tracker.capture.win32_window import (
     virtual_key_code,
 )
 from df_tracker.core.diagnostics import (
+    BugReportSubmissionResult,
+    DEFAULT_BUG_REPORT_ENDPOINT,
+    build_bug_report_payload,
     build_github_issue_url,
     export_bug_report_zip,
+    submit_bug_report,
 )
 from df_tracker.core.perf_monitor import PerfMonitor
 from df_tracker.core.tracer import SpanTracer
@@ -70,7 +75,7 @@ from df_tracker.data.price_snapshot import (
 )
 from df_tracker.ui.calibrator import ScreenSnipOverlay, load_reference_game_snapshot
 from df_tracker.ui.charts import ChartPoint
-from df_tracker.ui.dashboard import DashboardWindow
+from df_tracker.ui.dashboard import BugReportDialog, DashboardWindow
 from df_tracker.ui.onboarding import OnboardingWizardDialog
 from df_tracker.ui.hotkeys import (
     DEFAULT_HOTKEYS,
@@ -141,6 +146,7 @@ def default_settings() -> dict[str, Any]:
         "live_market_lookup": True,
         "min_loot_take_value": 10_000,
         "price_snapshot_url": DEFAULT_SNAPSHOT_URL_TEMPLATE,
+        "bug_report_endpoint": DEFAULT_BUG_REPORT_ENDPOINT,
         "onboarding_completed": False,
         "poll_interval_seconds": 1.0,
         "live_window_seconds": 60,
@@ -165,6 +171,7 @@ class DFTrackerApp(QObject):
     _loot_status_signal = Signal(str, str)
     _capture_error_signal = Signal(str)
     _prices_refreshed_signal = Signal()
+    _bug_report_finished_signal = Signal(bool, str)
 
     def __init__(
         self,
@@ -259,6 +266,7 @@ class DFTrackerApp(QObject):
             )
         )
         self._onboarding_dialog: Optional[OnboardingWizardDialog] = None
+        self._bug_report_dialog: Optional[BugReportDialog] = None
         self.session_engine = SessionEngine(
             rolling_window_seconds=float(self._settings["rolling_window_seconds"]),
             live_window_seconds=float(self._settings["live_window_seconds"]),
@@ -488,8 +496,10 @@ class DFTrackerApp(QObject):
         d.log_lag_spike_requested.connect(self.log_lag_spike)
         d.refresh_trace_requested.connect(self._refresh_flame_chart)
         d.export_trace_requested.connect(self.export_performance_trace)
-        d.export_bug_report_requested.connect(self.export_bug_report)
+        d.export_bug_report_requested.connect(self._prompt_export_bug_report)
+        d.send_bug_report_dialog_requested.connect(self.open_send_bug_report_dialog)
         d.open_bug_issue_requested.connect(self.open_bug_report_issue)
+        self._bug_report_finished_signal.connect(self._on_bug_report_finished)
 
         d.preset_timer_requested.connect(self.start_preset_timer)
         d.custom_timer_requested.connect(self.add_custom_timer)
@@ -1574,6 +1584,107 @@ class DFTrackerApp(QObject):
         stamp = time.strftime("%Y-%m-%d %H:%M:%S", time.gmtime(float(self._clock())))
         self._recent_errors.append(f"[{stamp} UTC] {message}")
 
+    def _collect_display_info(self) -> dict[str, Any]:
+        screen = QGuiApplication.primaryScreen()
+        if screen is None:
+            return {}
+        geom = screen.geometry()
+        return {
+            "width": geom.width(),
+            "height": geom.height(),
+            "device_pixel_ratio": round(float(screen.devicePixelRatio()), 2),
+        }
+
+    def _collect_diagnostic_settings(self) -> dict[str, Any]:
+        diag_settings = dict(self._settings)
+        diag_settings["calibration_regions"] = {
+            k: v.to_dict() for k, v in self._load_capture_regions().items()
+        }
+        return diag_settings
+
+    def _prompt_export_bug_report(self, include_last_crop: bool = False) -> Optional[Path]:
+        default_name = f"df_companion_bug_report_{int(self._clock())}.zip"
+        path, _ = QFileDialog.getSaveFileName(
+            self.dashboard,
+            "Export Sanitized Bug Report",
+            default_name,
+            "Zip Archives (*.zip)",
+        )
+        if not path:
+            return None
+        return self.export_bug_report(include_last_crop=include_last_crop, path=path)
+
+    def submit_in_app_bug_report(
+        self,
+        title: str,
+        description: str,
+        steps: str = "",
+        include_diagnostics: bool = True,
+        *,
+        opener: Optional[Callable[..., Any]] = None,
+    ) -> BugReportSubmissionResult:
+        payload = build_bug_report_payload(
+            title=title,
+            description=description,
+            steps=steps,
+            app_version=__version__,
+            settings=self._collect_diagnostic_settings(),
+            perf_snapshot=self.perf_monitor.snapshot(),
+            spikes=self.perf_monitor.spikes(),
+            tracer=self.tracer,
+            ocr_debug_lines=self.dashboard.ocr_debug_lines(limit=80),
+            recent_errors=list(self._recent_errors),
+            display_info=self._collect_display_info(),
+            include_diagnostics=bool(include_diagnostics),
+        )
+        endpoint = str(
+            self._settings.get("bug_report_endpoint") or DEFAULT_BUG_REPORT_ENDPOINT
+        ).strip()
+        result = submit_bug_report(
+            endpoint,
+            payload,
+            app_version=__version__,
+            opener=opener,
+        )
+        status_msg = (
+            f"{result.message} {result.issue_url}".strip()
+            if result.ok and result.issue_url
+            else result.message
+        )
+        self.dashboard.set_bug_report_status(status_msg)
+        return result
+
+    def _on_bug_report_finished(self, ok: bool, message: str) -> None:
+        self.dashboard.set_bug_report_status(message)
+        if self._bug_report_dialog is not None:
+            self._bug_report_dialog.show_submission_result(ok, message)
+
+    def open_send_bug_report_dialog(self) -> BugReportDialog:
+        dlg = BugReportDialog(self.dashboard, theme=self.dashboard._theme)
+        self._bug_report_dialog = dlg
+
+        def _handle_submit(
+            title: str, description: str, steps: str, include_diag: bool
+        ) -> None:
+            def _worker() -> None:
+                res = self.submit_in_app_bug_report(
+                    title, description, steps, include_diagnostics=include_diag
+                )
+                msg = (
+                    f"{res.message} {res.issue_url}".strip()
+                    if res.ok and res.issue_url
+                    else res.message
+                )
+                self._bug_report_finished_signal.emit(res.ok, msg)
+
+            threading.Thread(
+                target=_worker, name="df-bug-report-submit", daemon=True
+            ).start()
+
+        dlg.submit_requested.connect(_handle_submit)
+        dlg.show()
+        return dlg
+
     def export_bug_report(
         self,
         include_last_crop: bool = False,
@@ -1596,31 +1707,16 @@ class DFTrackerApp(QObject):
                     last_crop_path = entry.crop_path
                     break
 
-        display_info: dict[str, Any] = {}
-        screen = QGuiApplication.primaryScreen()
-        if screen is not None:
-            geom = screen.geometry()
-            display_info = {
-                "width": geom.width(),
-                "height": geom.height(),
-                "device_pixel_ratio": round(float(screen.devicePixelRatio()), 2),
-            }
-
-        diag_settings = dict(self._settings)
-        diag_settings["calibration_regions"] = {
-            k: v.to_dict() for k, v in self._load_capture_regions().items()
-        }
-
         exported = export_bug_report_zip(
             out_path,
             app_version=__version__,
-            settings=diag_settings,
+            settings=self._collect_diagnostic_settings(),
             perf_snapshot=self.perf_monitor.snapshot(),
             spikes=self.perf_monitor.spikes(),
             tracer=self.tracer,
             ocr_debug_lines=self.dashboard.ocr_debug_lines(limit=200),
             recent_errors=list(self._recent_errors),
-            display_info=display_info,
+            display_info=self._collect_display_info(),
             include_last_crop=bool(include_last_crop),
             last_crop_path=last_crop_path,
         )
