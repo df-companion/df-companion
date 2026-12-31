@@ -15,7 +15,7 @@ from df_tracker.ui.tray import create_app_icon
 def parse_args(argv: Optional[Sequence[str]] = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         prog="df-tracker",
-        description="DF Tracker — Dead Frontier 1 OCR Overlay & Session Companion",
+        description="DF Companion — Dead Frontier 1 OCR Overlay & Session Companion",
     )
     parser.add_argument(
         "--smoke-test",
@@ -47,14 +47,14 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     if qt_app is None:
         qt_app = QApplication(sys.argv[:1])
     assert isinstance(qt_app, QApplication)
-    qt_app.setApplicationName("DF Tracker")
+    qt_app.setApplicationName("DF Companion")
     qt_app.setOrganizationName("DFTracker")
     qt_app.setWindowIcon(create_app_icon())
 
     if args.smoke_test:
         summary = run_smoke_test()
         print(
-            "[DF Tracker] SMOKE TEST PASSED: "
+            "[DF Companion] SMOKE TEST PASSED: "
             f"tabs={summary['tabs_verified']} "
             f"themes={len(summary['themes_verified'])} "
             f"xp_gained={summary['xp_gained']:,} "

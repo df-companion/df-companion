@@ -93,7 +93,7 @@ class OnboardingWizardDialog(QDialog):
             self._hotkeys.update({str(k): str(v) for k, v in hotkeys.items()})
         self._window_detected = bool(window_detected)
 
-        self.setWindowTitle("Welcome to DF Tracker")
+        self.setWindowTitle("Welcome to DF Companion")
         self.setMinimumSize(560, 480)
         self.resize(600, 520)
         self.setModal(False)
@@ -170,7 +170,7 @@ class OnboardingWizardDialog(QDialog):
         layout.addWidget(title)
 
         body = QLabel(
-            "DF Tracker works just like taking a screenshot — it never touches, "
+            "DF Companion works just like taking a screenshot — it never touches, "
             "edits, or modifies Dead Frontier's game files or your account. "
             "Everything runs 100% locally on your PC, and your stats stay private "
             "on your computer.",
@@ -216,7 +216,7 @@ class OnboardingWizardDialog(QDialog):
         layout.addWidget(title)
 
         body = QLabel(
-            "When you calibrate, DF Tracker hides itself and lets you draw 3 "
+            "When you calibrate, DF Companion hides itself and lets you draw 3 "
             "boxes over your live game just like Windows Snipping Tool:",
             page,
         )
@@ -303,7 +303,7 @@ class OnboardingWizardDialog(QDialog):
                     ("Market vs Yard Scrap", "Compares cached DFProfiler prices against offline Yard Scrap and highlights whether to SELL or SCRAP."),
                     ("Mastercraft & Godcraft Tiers", "Automatically applies 2x, 2.5x, and 3x Yard scrap multipliers based on stat rolls and +slot bonuses."),
                     ("Detailed & Thumbnail Views", "Inspect saved loot popup crops right inside the Loot Log using the compact footer toggle."),
-                    ("Fix & Learn Aliases", "Double-click any misread row (or click Fix) to correct it once and teach DF Tracker permanently."),
+                    ("Fix & Learn Aliases", "Double-click any misread row (or click Fix) to correct it once and teach DF Companion permanently."),
                 ),
             )
         )

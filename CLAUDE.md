@@ -1,7 +1,7 @@
-# DF Tracker — Agent & Repo Standards
+# DF Companion — Agent & Repo Standards
 
 ## Project Overview
-**DF Tracker** is a lightweight Windows desktop companion for **Dead Frontier 1** built with **Python 3.11 + PySide6 + RapidOCR (`rapidocr-onnxruntime`) + SQLite**. It provides a click-through always-on-top mini HUD overlay and a 6-tab full desktop dashboard (with a dedicated Settings page featuring `DF Native (Outpost)` and modern themes plus adjustable opacity).
+**DF Companion** is a lightweight Windows desktop companion for **Dead Frontier 1** built with **Python 3.11 + PySide6 + RapidOCR (`rapidocr-onnxruntime`) + SQLite**. It provides a click-through always-on-top mini HUD overlay and a 6-tab full desktop dashboard (with a dedicated Settings page featuring `DF Native (Outpost)` and modern themes plus adjustable opacity).
 
 ## Directory & Module Architecture
 - `df_tracker/core/` — Pure Python domain logic (`models.py`, `ocr_parser.py`, `session_engine.py`, `valuation.py`, `timers.py`). **MUST have zero PySide6 or Win32 imports.**
@@ -31,7 +31,7 @@
 2. **Wheel-guard every input**: Every `QSpinBox`, `QDoubleSpinBox`, `QComboBox`, and `QSlider` in scrollable or multi-control tabs must install `_WheelGuardFilter` so unfocused scrolling never changes values accidentally.
 3. **Zero hot-loop widget churn**: Never recreate `QWidget`/`QPushButton`/lambdas inside 1-second timer ticks or per-event loot updates; update table cells in-place or append incrementally with a bounded `QPixmap` cache.
 4. **Verify overlay placement & appearance**: Keep initial overlay placement anchored in the bottom-right corner (never centered), and render/inspect offscreen PNGs for visual UI changes before shipping.
-5. **Portable exe verification**: Before publishing a release, smoke-test `dist\DF Tracker\DF Tracker.exe --smoke-test` with `QT_QPA_PLATFORM=offscreen`.
-6. **Non-blocking calibration & window hiding**: Screen-snipper calibration must hide DF Tracker windows before capturing the screen, close before emitting completion, and run OCR previews asynchronously off the Qt UI thread.
-7. **Desktop shortcut readiness**: Before asking the user to test changes, verify `%USERPROFILE%\Desktop\DF Tracker.lnk` exists and points to the repo's `.venv\Scripts\pythonw.exe` + `run.py` (refresh via `powershell -ExecutionPolicy Bypass -File scripts\install_desktop_shortcut.ps1` if missing or stale) so the user can double-click it to launch the latest build.
+5. **Portable exe verification**: Before publishing a release, smoke-test `dist\DF Companion\DF Companion.exe --smoke-test` with `QT_QPA_PLATFORM=offscreen`.
+6. **Non-blocking calibration & window hiding**: Screen-snipper calibration must hide DF Companion windows before capturing the screen, close before emitting completion, and run OCR previews asynchronously off the Qt UI thread.
+7. **Desktop shortcut readiness**: Before asking the user to test changes, verify `%USERPROFILE%\Desktop\DF Companion.lnk` exists and points to the repo's `.venv\Scripts\pythonw.exe` + `run.py` (refresh via `powershell -ExecutionPolicy Bypass -File scripts\install_desktop_shortcut.ps1` if missing or stale) so the user can double-click it to launch the latest build.
 8. **Pre-commit & test-time path/privacy gate**: Never rely on plain `git grep` before `git add` (it skips untracked files). `tests/test_diagnostics.py` scans all working-tree source/test/script files on disk, and `.githooks/pre-commit` (`core.hooksPath=.githooks`) blocks staged hardcoded user paths and non-bot author metadata at commit time.

@@ -81,7 +81,7 @@ class TrayController(QObject):
         self.pause_action = QAction("Pause Session", self.menu)
         self.lock_action = QAction("Unlock Overlay (Drag)", self.menu)
         self.manual_loot_action = QAction("Manual Loot Snapshot (Alt+Shift+F)", self.menu)
-        self.quit_action = QAction("Quit DF Tracker", self.menu)
+        self.quit_action = QAction("Quit DF Companion", self.menu)
 
         self.dashboard_action.triggered.connect(self.toggle_dashboard_requested.emit)
         self.overlay_action.triggered.connect(self.toggle_overlay_requested.emit)
@@ -104,7 +104,7 @@ class TrayController(QObject):
         self._tray_icon: Optional[QSystemTrayIcon] = None
         if self._available:
             tray = QSystemTrayIcon(self._icon, self)
-            tray.setToolTip("DF Tracker — Dead Frontier 1 Companion")
+            tray.setToolTip("DF Companion — Dead Frontier 1 Companion")
             tray.setContextMenu(self.menu)
             tray.activated.connect(self._on_activated)
             self._tray_icon = tray
@@ -147,7 +147,7 @@ class TrayController(QObject):
 
     def set_status_tooltip(self, text: str) -> None:
         if self._tray_icon is not None:
-            self._tray_icon.setToolTip(f"DF Tracker — {text}")
+            self._tray_icon.setToolTip(f"DF Companion — {text}")
 
     def show_notification(
         self,

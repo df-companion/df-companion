@@ -1,6 +1,6 @@
 ---
 name: Feature Request
-about: Suggest an improvement or new feature for DF Tracker
+about: Suggest an improvement or new feature for DF Companion
 labels: enhancement
 ---
 

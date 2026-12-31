@@ -1,9 +1,9 @@
-# DF Tracker — Dead Frontier 1 OCR Overlay & Session Companion
+# DF Companion — Dead Frontier 1 OCR Overlay & Session Companion
 
 [![CI](https://github.com/df-companion/df-companion/actions/workflows/ci.yml/badge.svg)](https://github.com/df-companion/df-companion/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-amber.svg)](LICENSE)
 
-**DF Tracker** is an open-source, read-only Windows desktop companion for **Dead Frontier 1** (Standalone Client) built with Python 3.11, PySide6, bundled RapidOCR (`rapidocr-onnxruntime`), and SQLite. It tracks real-time **Live EXP/hr**, **Moving Average EXP/hr**, **Session EXP/hr**, **Level-Up ETA**, and **Total $/hr (On-Hand Cash + Loot Yard Scrap & Market Sell)** without requiring external OCR installs or browser extensions.
+**DF Companion** is an open-source, read-only Windows desktop companion for **Dead Frontier 1** (Standalone Client) built with Python 3.11, PySide6, bundled RapidOCR (`rapidocr-onnxruntime`), and SQLite. It tracks real-time **Live EXP/hr**, **Moving Average EXP/hr**, **Session EXP/hr**, **Level-Up ETA**, and **Total $/hr (On-Hand Cash + Loot Yard Scrap & Market Sell)** without requiring external OCR installs or browser extensions.
 
 ---
 
@@ -25,13 +25,13 @@
 
 ### Option A: Portable Release (Recommended — No Python Required)
 1. Download **`DF-Tracker-v0.2.0-win64-portable.zip`** from the [Releases](https://github.com/df-companion/df-companion/releases) page.
-2. Extract it anywhere (e.g. `C:\Games\DF Tracker\`).
-3. Double-click **`install_desktop_shortcut.bat`** to create a **DF Tracker** shortcut with its proper icon on your Desktop.
-4. Double-click the **DF Tracker** Desktop icon to launch! *(All data is stored portably inside `data\` next to `DF Tracker.exe`.)*
+2. Extract it anywhere (e.g. `C:\Games\DF Companion\`).
+3. Double-click **`install_desktop_shortcut.bat`** to create a **DF Companion** shortcut with its proper icon on your Desktop.
+4. Double-click the **DF Companion** Desktop icon to launch! *(All data is stored portably inside `data\` next to `DF Companion.exe`.)*
 
 ### Option B: Run from Source (Python 3.11+)
 1. Clone or download this repo.
-2. Double-click **`install_desktop_shortcut.bat`** (creates a Desktop shortcut with the DF Tracker icon) or **`launch.bat`** (creates `.venv`, installs dependencies, and launches).
+2. Double-click **`install_desktop_shortcut.bat`** (creates a Desktop shortcut with the DF Companion icon) or **`launch.bat`** (creates `.venv`, installs dependencies, and launches).
 
 ---
 

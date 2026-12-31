@@ -692,7 +692,7 @@ class DashboardWindow(QMainWindow):
         self._market_range_key: str = "all"
         self._market_populating: bool = False
 
-        self.setWindowTitle("DF Tracker — Dead Frontier 1 Companion")
+        self.setWindowTitle("DF Companion — Dead Frontier 1 Companion")
         self.setWindowIcon(icon if icon is not None and not icon.isNull() else create_app_icon())
         self.resize(1120, 760)
         self.setMinimumSize(860, 600)
@@ -720,7 +720,7 @@ class DashboardWindow(QMainWindow):
         banner_layout.setContentsMargins(12, 8, 12, 8)
         banner_layout.setSpacing(10)
 
-        title_lbl = QLabel("DF TRACKER  //  DEAD FRONTIER 1 COMPANION", banner)
+        title_lbl = QLabel("DF COMPANION  //  DEAD FRONTIER 1 COMPANION", banner)
         title_lbl.setProperty("role", "header")
         banner_layout.addWidget(title_lbl)
 

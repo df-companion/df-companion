@@ -1512,3 +1512,54 @@ def test_clothing_valuation_and_loot_verdict_threshold() -> None:
     )
     assert state == "take"
     assert "TAKE (SCRAP" in label
+
+
+def test_refresh_market_browser_uses_exact_lookup_without_fuzzy_match(monkeypatch) -> None:
+    from df_tracker.app import DFTrackerApp
+    from df_tracker.core.models import PriceCacheRecord
+
+    _ensure_qapp()
+    tracker = DFTrackerApp(
+        db_path=":memory:",
+        enable_network=False,
+        auto_start_worker=False,
+        enable_tray=False,
+        async_audio=False,
+    )
+    try:
+        tracker.db.upsert_price_cache(
+            PriceCacheRecord(
+                item_name="9mm Rifle Bullets",
+                trade_zone="Outpost Zone",
+                market_price=12,
+                min_price=12,
+                avg_price=18,
+                sample_count=10,
+                updated_at=1000.0,
+            )
+        )
+        tracker.db.upsert_price_cache(
+            PriceCacheRecord(
+                item_name="Unknown Seasonal Event Item 2026",
+                trade_zone="Outpost Zone",
+                market_price=50000,
+                min_price=50000,
+                avg_price=60000,
+                sample_count=2,
+                updated_at=1000.0,
+            )
+        )
+
+        match_calls: list[str] = []
+        orig_match = tracker.catalog.match
+
+        def _spy_match(raw_text: str):
+            match_calls.append(raw_text)
+            return orig_match(raw_text)
+
+        monkeypatch.setattr(tracker.catalog, "match", _spy_match)
+        tracker._refresh_market_browser()
+        assert match_calls == []
+        assert tracker.catalog.get_item("9mm Rifle Bullets") is not None
+    finally:
+        tracker.shutdown()

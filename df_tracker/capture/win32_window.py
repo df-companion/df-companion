@@ -91,7 +91,7 @@ DEFAULT_PROCESS_PATTERNS: tuple[str, ...] = (
     "df_standalone",
     "dfclient",
 )
-DEFAULT_EXCLUDE_TITLE_PATTERNS: tuple[str, ...] = ("df tracker",)
+DEFAULT_EXCLUDE_TITLE_PATTERNS: tuple[str, ...] = ("df companion", "df tracker")
 
 # Forum, wiki and market pages carry "Dead Frontier" in their titles, so a title alone
 # must never select one of these apps as the game.
@@ -472,7 +472,7 @@ class CtypesWin32Backend:
 
 
 def set_process_below_normal_priority() -> bool:
-    """Lower DF Tracker priority so Windows always schedules DeadFrontier.exe first."""
+    """Lower DF Companion priority so Windows always schedules DeadFrontier.exe first."""
     if sys.platform != "win32":
         return False
     try:
@@ -747,7 +747,7 @@ def enable_dpi_awareness() -> bool:
     return False
 
 
-def set_app_user_model_id(app_id: str = "DFTracker.Companion.App") -> bool:
+def set_app_user_model_id(app_id: str = "DFCompanion.Desktop.App") -> bool:
     """Detach this process from python.exe's taskbar group so Windows uses our window icon."""
     if sys.platform != "win32":
         return False

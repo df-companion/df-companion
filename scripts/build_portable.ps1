@@ -12,17 +12,17 @@ if (-not (Test-Path $py)) {
     throw "Virtual environment Python not found at $py"
 }
 
-Write-Host "[DF Tracker] Ensuring icon exists..."
+Write-Host "[DF Companion] Ensuring icon exists..."
 $env:PYTHONPATH = $rootDir
 & $py "scripts\generate_icon.py"
 
-Write-Host "[DF Tracker] Building portable Windows bundle with PyInstaller..."
+Write-Host "[DF Companion] Building portable Windows bundle with PyInstaller..."
 & $py -m PyInstaller `
     --noconfirm `
     --clean `
     --onedir `
     --windowed `
-    --name "DF Tracker" `
+    --name "DF Companion" `
     --icon "df_tracker/ui/assets/df_tracker.ico" `
     --add-data "df_tracker/ui/fonts/BebasNeue-Regular.ttf;df_tracker/ui/fonts" `
     --add-data "df_tracker/ui/assets;df_tracker/ui/assets" `
@@ -35,7 +35,7 @@ if ($LASTEXITCODE -ne 0) {
     throw "PyInstaller build failed with exit code $LASTEXITCODE"
 }
 
-$distDir = Join-Path $rootDir "dist\DF Tracker"
+$distDir = Join-Path $rootDir "dist\DF Companion"
 $scriptsOut = Join-Path $distDir "scripts"
 New-Item -ItemType Directory -Force -Path $scriptsOut | Out-Null
 
@@ -47,16 +47,16 @@ Copy-Item (Join-Path $rootDir "CHANGELOG.md") $distDir -Force
 
 $releaseDir = Join-Path $rootDir "release"
 New-Item -ItemType Directory -Force -Path $releaseDir | Out-Null
-$zipPath = Join-Path $releaseDir "DF-Tracker-v$Version-win64-portable.zip"
+$zipPath = Join-Path $releaseDir "DF-Companion-v$Version-win64-portable.zip"
 if (Test-Path $zipPath) {
     Remove-Item $zipPath -Force
 }
 
-Write-Host "[DF Tracker] Creating portable zip: $zipPath"
+Write-Host "[DF Companion] Creating portable zip: $zipPath"
 Compress-Archive -Path $distDir -DestinationPath $zipPath -CompressionLevel Optimal
 $sha256Path = "$zipPath.sha256"
 $hash = (Get-FileHash -Path $zipPath -Algorithm SHA256).Hash.ToLowerInvariant()
 $zipFileName = Split-Path -Leaf $zipPath
 "$hash  $zipFileName" | Set-Content -Path $sha256Path -Encoding ascii
-Write-Host "[DF Tracker] Wrote checksum: $sha256Path"
-Write-Host "[DF Tracker] Done! Portable zip size: $([math]::Round((Get-Item $zipPath).Length / 1MB, 1)) MB"
+Write-Host "[DF Companion] Wrote checksum: $sha256Path"
+Write-Host "[DF Companion] Done! Portable zip size: $([math]::Round((Get-Item $zipPath).Length / 1MB, 1)) MB"

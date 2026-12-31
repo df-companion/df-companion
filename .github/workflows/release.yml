@@ -41,12 +41,12 @@ jobs:
         env:
           QT_QPA_PLATFORM: offscreen
         run: |
-          & ".\dist\DF Tracker\DF Tracker.exe" --smoke-test
+          & ".\dist\DF Companion\DF Companion.exe" --smoke-test
       - name: Upload release asset
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
           files: |
-            release/DF-Tracker-*-win64-portable.zip
-            release/DF-Tracker-*-win64-portable.zip.sha256
+            release/DF-Companion-*-win64-portable.zip
+            release/DF-Companion-*-win64-portable.zip.sha256
           generate_release_notes: true

@@ -1129,7 +1129,7 @@ def export_sessions_csv(
 ) -> Path:
     path = Path(output_path)
     path.parent.mkdir(parents=True, exist_ok=True)
-    # UTF-8 with BOM ensures Windows Excel opens DF Tracker exports cleanly.
+    # UTF-8 with BOM ensures Windows Excel opens DF Companion exports cleanly.
     with path.open("w", encoding="utf-8-sig", newline="") as handle:
         writer = csv.DictWriter(handle, fieldnames=SESSION_CSV_HEADERS)
         writer.writeheader()

@@ -2,13 +2,14 @@ $ErrorActionPreference = "Stop"
 
 $scriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
 $rootDir = Split-Path -Parent $scriptDir
-$portableExe = Join-Path $rootDir "DF Tracker.exe"
+$portableExe = Join-Path $rootDir "DF Companion.exe"
 $venvPyw = Join-Path $rootDir ".venv\Scripts\pythonw.exe"
 $venvPy = Join-Path $rootDir ".venv\Scripts\python.exe"
 $runPy = Join-Path $rootDir "run.py"
 $iconFile = Join-Path $rootDir "df_tracker\ui\assets\df_tracker.ico"
 $desktopPath = [Environment]::GetFolderPath("Desktop")
-$shortcutPath = Join-Path $desktopPath "DF Tracker.lnk"
+$shortcutPath = Join-Path $desktopPath "DF Companion.lnk"
+$legacyShortcutPath = Join-Path $desktopPath "DF Tracker.lnk"
 
 $wsh = New-Object -ComObject WScript.Shell
 $shortcut = $wsh.CreateShortcut($shortcutPath)
@@ -21,7 +22,7 @@ if (Test-Path $portableExe) {
     $mode = "portable"
 } elseif (Test-Path $runPy) {
     if (-not (Test-Path $venvPyw)) {
-        Write-Host "[DF Tracker] Setting up virtual environment..."
+        Write-Host "[DF Companion] Setting up virtual environment..."
         $launchBat = Join-Path $rootDir "launch.bat"
         if (Test-Path $launchBat) {
             & cmd /c "`"$launchBat`" --smoke-test"
@@ -34,7 +35,7 @@ if (Test-Path $portableExe) {
         $shortcut.TargetPath = $venvPy
         $shortcut.Arguments = "`"$runPy`""
     } else {
-        throw "Could not find DF Tracker.exe or .venv\Scripts\pythonw.exe in $rootDir"
+        throw "Could not find DF Companion.exe or .venv\Scripts\pythonw.exe in $rootDir"
     }
     $shortcut.WorkingDirectory = $rootDir
     if (Test-Path $iconFile) {
@@ -42,11 +43,15 @@ if (Test-Path $portableExe) {
     }
     $mode = "source"
 } else {
-    throw "Could not locate DF Tracker.exe or run.py in $rootDir"
+    throw "Could not locate DF Companion.exe or run.py in $rootDir"
 }
 
-$shortcut.Description = "DF Tracker - Dead Frontier 1 OCR Overlay & Session Companion"
+$shortcut.Description = "DF Companion - Dead Frontier 1 OCR Overlay & Session Companion"
 $shortcut.WindowStyle = 1
 $shortcut.Save()
 
-Write-Host "[DF Tracker] Created $mode Desktop shortcut: $shortcutPath"
+if (Test-Path $legacyShortcutPath) {
+    Remove-Item $legacyShortcutPath -Force
+}
+
+Write-Host "[DF Companion] Created $mode Desktop shortcut: $shortcutPath"

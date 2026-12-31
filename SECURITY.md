@@ -2,7 +2,7 @@
 
 ## Safety & Read-Only Guarantee
 
-DF Tracker is strictly a **read-only screen capture companion**:
+DF Companion is strictly a **read-only screen capture companion**:
 - Uses `mss` screen capture and standard Win32 window-geometry APIs only.
 - **Never** reads or writes Dead Frontier process memory.
 - **Never** injects DLLs, modifies game files, or sends automated inputs/macros.

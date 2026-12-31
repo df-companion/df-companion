@@ -1,6 +1,6 @@
-# Contributing to DF Tracker
+# Contributing to DF Companion
 
-Thanks for contributing! DF Tracker is an open-source, read-only Windows companion for **Dead Frontier 1**.
+Thanks for contributing! DF Companion is an open-source, read-only Windows companion for **Dead Frontier 1**.
 
 ## Development Setup
 

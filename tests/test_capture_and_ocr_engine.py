@@ -166,7 +166,7 @@ def test_win32_helper_locates_dead_frontier_client_and_ignores_tracker_and_hidde
         [
             FakeWindowEntry(
                 hwnd=10,
-                title="DF Tracker - Dead Frontier Companion",
+                title="DF Companion - Dead Frontier Companion",
                 process_name="python.exe",
                 pid=100,
                 client_origin=(50, 50),
@@ -271,7 +271,7 @@ def test_win32_helper_toggles_and_restores_borderless_windowed_style() -> None:
 def test_win32_helper_sets_and_clears_overlay_click_through_styles() -> None:
     entry = FakeWindowEntry(
         hwnd=77,
-        title="DF Tracker Overlay",
+        title="DF Companion Overlay",
         process_name="python.exe",
         pid=707,
         client_origin=(10, 10),

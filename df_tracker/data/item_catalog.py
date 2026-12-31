@@ -187,7 +187,14 @@ class ItemCatalog:
         norm = normalize_item_key(name)
         if not norm:
             return None
-        return self._by_normalized.get(norm)
+        item = self._by_normalized.get(norm)
+        if item is not None:
+            return item
+        if norm.endswith("bullets"):
+            return self._by_normalized.get(norm[:-7] + "ammo")
+        if norm.endswith("ammo"):
+            return self._by_normalized.get(norm[:-4] + "bullets")
+        return None
 
     def register_market_names(self, names: Iterable[str]) -> int:
         preferred: dict[str, str] = {}

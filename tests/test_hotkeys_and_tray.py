@@ -155,7 +155,7 @@ def test_tray_controller_creates_icon_emits_quick_actions_and_updates_dynamic_la
         tray.set_locked_state(False)
         assert "Lock" in tray.lock_action.text()
 
-        tray.show_notification("DF Tracker", "Timer expired")
+        tray.show_notification("DF Companion", "Timer expired")
     finally:
         tray.hide()
         tray.deleteLater()

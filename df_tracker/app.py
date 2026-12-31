@@ -544,7 +544,7 @@ class DFTrackerApp(QObject):
 
         d.minimized_to_tray.connect(
             lambda: self.tray.show_notification(
-                "DF Tracker Minimized",
+                "DF Companion Minimized",
                 "Still tracking in the system tray. Double-click tray icon or press Alt+Shift+D to restore.",
             )
         )
@@ -747,8 +747,8 @@ class DFTrackerApp(QObject):
         rows: list[tuple[str, int, str]] = []
         for low_key, display_name in names_seen.items():
             min_price = min_by_name.get(low_key, (display_name, 0))[1]
-            match = self.catalog.match(display_name)
-            cat = match.item.category if match is not None else ""
+            item = self.catalog.get_item(display_name)
+            cat = item.category if item is not None else ""
             rows.append((display_name, min_price, cat))
         rows.sort(key=lambda r: r[0].lower())
 
@@ -1333,7 +1333,7 @@ class DFTrackerApp(QObject):
                 else f"WARNING: {alert.timer_name} ({alert.label} remaining — {format_countdown(alert.remaining_seconds)})"
             )
             self.dashboard.show_timer_alert_banner(banner_msg)
-            self.tray.show_notification("DF Tracker Timer", banner_msg)
+            self.tray.show_notification("DF Companion Timer", banner_msg)
         self._refresh_timers_ui()
         return alerts
 

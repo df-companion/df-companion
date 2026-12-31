@@ -1,6 +1,6 @@
 # Changelog
 
-All notable changes to DF Tracker are documented in this file.
+All notable changes to DF Companion are documented in this file.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Semantic Versioning](https://semver.org/).
 
 ## [0.2.0] - 2026-12-27
