@@ -1563,3 +1563,65 @@ def test_refresh_market_browser_uses_exact_lookup_without_fuzzy_match(monkeypatc
         assert tracker.catalog.get_item("9mm Rifle Bullets") is not None
     finally:
         tracker.shutdown()
+
+
+def test_preprocess_loot_crop_preserves_blue_mastercrafted_text() -> None:
+    import numpy as np
+    from PIL import Image, ImageDraw
+    from df_tracker.capture.screen_grabber import preprocess_loot_crop
+    from df_tracker.core.models import LootKind, LootReading, ValuationAction
+    from df_tracker.core.valuation import ValuationEngine
+    from df_tracker.data.item_catalog import ItemCatalog
+
+    img = Image.new("RGB", (200, 60), (18, 18, 18))
+    draw = ImageDraw.Draw(img)
+    draw.rectangle((40, 20, 140, 40), fill=(25, 120, 240))
+    prepped = preprocess_loot_crop(img, scale=1, pad=8)
+    arr = np.asarray(prepped, dtype=np.uint8)
+    assert int(arr[30, 80, 0]) >= 230
+    assert int(arr[0, 0, 0]) == 0
+
+    cat = ItemCatalog()
+    val = ValuationEngine(catalog=cat)
+    entry = val.add_loot_reading(
+        LootReading(
+            kind=LootKind.ITEM,
+            item_name="IMMOLATORAD",
+            quantity=1,
+            cash_amount=0,
+            raw_text="ITEMFOUND\n6/0/8MASTERCRAFTEDIMMOLATORAD",
+        ),
+        timestamp=1_798_818_047.0,
+    )
+    assert entry.item_name == "Immolator AD"
+    assert entry.best_action == ValuationAction.SCRAP
+    assert entry.scrap_value == 144_125
+
+
+def test_manual_loot_trigger_emits_unknown_item_when_ocr_text_unparsed(
+    tmp_path: Path,
+) -> None:
+    from PIL import Image
+    from df_tracker.capture.ocr_engine import CaptureEvent, CaptureWorker, OcrResult
+
+    events: list[CaptureEvent] = []
+
+    class _PartialOcr:
+        def read_loot(self, _img):
+            return None, OcrResult(text="ITEM FOUND", confidence=0.9, lines=())
+
+    ctrl = CaptureWorker(
+        ocr_engine=_PartialOcr(),
+        on_event=events.append,
+        save_crop_thumbnails=True,
+        crop_dir=tmp_path / "crops",
+    )
+    img = Image.new("RGB", (300, 260), (10, 10, 10))
+    ctrl._enqueue_loot_crop(10.0, img, manual_trigger=True, require_anchor=False)
+    ctrl._loot_queue.put_nowait(None)
+    ctrl._process_loot_queue()
+    assert len(events) == 1
+    assert events[0].loot is not None
+    assert events[0].loot.item_name == "Unknown Item"
+    assert events[0].loot.raw_text == "ITEM FOUND"
+    assert events[0].loot_crop_path != ""

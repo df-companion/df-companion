@@ -286,6 +286,37 @@ def preprocess_hud_crop(
     return processed.convert("RGB")
 
 
+def preprocess_loot_crop(
+    image: Image.Image,
+    *,
+    scale: int = 1,
+    pad: int = 8,
+) -> Image.Image:
+    """Use max(R, G, B) channel luminance so colored Mastercrafted/rare loot text stays bright."""
+    if scale < 1:
+        raise ValueError("scale must be >= 1")
+    if pad < 0:
+        raise ValueError("pad must be >= 0")
+
+    rgb = image if image.mode == "RGB" else image.convert("RGB")
+    arr = np.asarray(rgb, dtype=np.uint8)
+    if arr.size == 0:
+        processed = Image.fromarray(np.zeros((0, 0), dtype=np.uint8), mode="L")
+    else:
+        max_ch = arr.max(axis=2)
+        processed = ImageOps.autocontrast(Image.fromarray(max_ch, mode="L"))
+        if scale > 1:
+            processed = processed.resize(
+                (processed.width * scale, processed.height * scale),
+                Image.Resampling.BILINEAR,
+            )
+
+    if pad > 0:
+        processed = ImageOps.expand(processed, border=pad, fill=0)
+
+    return processed.convert("RGB")
+
+
 def preprocess_white_hud_crop(
     image: Image.Image,
     *,

@@ -17,6 +17,7 @@ from df_tracker.capture.screen_grabber import (
     ScreenGrabber,
     frame_diff_score,
     preprocess_hud_crop,
+    preprocess_loot_crop,
     preprocess_white_hud_crop,
     to_diff_gray,
 )
@@ -32,6 +33,7 @@ from df_tracker.capture.win32_window import (
 from df_tracker.core.models import (
     CashReading,
     ExpBoostReading,
+    LootKind,
     LootReading,
     OutpostSidebarReading,
     XpReading,
@@ -322,7 +324,7 @@ class RapidOcrEngine:
         pil_img = _coerce_pil_image(image)
         if self._enable_preprocessing and pil_img.width >= 180 and pil_img.height >= 50:
             fast_res = self._run_ocr_on_prepared(
-                preprocess_hud_crop(pil_img, scale=1, auto_threshold=False, pad=8),
+                preprocess_loot_crop(pil_img, scale=1, pad=8),
                 joiner="\n",
             )
             if fast_res.text:
@@ -394,7 +396,7 @@ class RapidOcrEngine:
         # at native scale=1 (~60-150ms for tight crops vs 500-1600ms upscaled).
         if self._enable_preprocessing and pil_img.width >= 180 and pil_img.height >= 50:
             fast_res = self._run_ocr_on_prepared(
-                preprocess_hud_crop(pil_img, scale=1, auto_threshold=False, pad=8),
+                preprocess_loot_crop(pil_img, scale=1, pad=8),
                 joiner="\n",
             )
             if fast_res.text:
@@ -947,6 +949,13 @@ class CaptureWorker:
                 # Every non-manual capture must contain a genuine DF1 modal anchor.
                 if require_anchor and loot_reading is not None and not has_loot_modal_anchor(loot_res.text):
                     loot_reading = None
+                if manual_trigger and loot_reading is None and (loot_res.text or "").strip():
+                    loot_reading = LootReading(
+                        kind=LootKind.ITEM,
+                        item_name="Unknown Item",
+                        quantity=1,
+                        raw_text=loot_res.text.strip(),
+                    )
                 loot_reading, crop_path = self._finalize_loot_result(
                     loot_crop,
                     loot_reading,
