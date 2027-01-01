@@ -3,6 +3,24 @@
 All notable changes to DF Companion are documented in this file.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Semantic Versioning](https://semver.org/).
 
+## [0.3.0] - 2027-01-01
+
+### Added
+- **Zero-login in-app Bug Reporter** (`Settings → Send Bug Report`) powered by a Cloudflare Worker + R2 relay with automatic sanitized `.zip` diagnostic bundle attachments (90-day expiry) and optional loot screenshot inclusion.
+- **Native Save As dialog** on `Export Bug Report (.zip)`.
+- **Windows desktop reliability**: single-instance guard (named Win32 mutex + local IPC that focuses the running window), dark DWM title bar, multi-monitor off-screen window clamping on `screenRemoved`, rotating sanitized crash logs (`df_companion.log` + `faulthandler`), SQLite `busy_timeout`, and graceful session save on Windows shutdown (`commitDataRequest`).
+- **Market tab with historical price charts** (`24h` / `7d` / `30d` / `All`) backed by hourly Outpost Zone price snapshots.
+- **Live Loot Verdict (`TAKE` / `SKIP`)** row on the Mini HUD Overlay with configurable value threshold.
+- **Expanded scrappable catalog** (737 items) including clothing, coats, hats, color-prefix variant matching, and Mastercraft scrap pricing.
+- **README screenshots** (`docs/screenshots/`) showcasing Live Run, Mini Overlay, Loot Log, and Market Price History.
+
+### Changed
+- **Full rebrand from DF Tracker to DF Companion** across window titles, tray notifications, desktop shortcut (`DF Companion.lnk`), release archive (`DF-Companion-v0.3.0-win64-portable.zip`), and documentation.
+
+### Performance
+- **13.4× faster startup** (`10.6s → 0.79s` total launch; `DFTrackerApp.__init__()` `10.18s → 0.16s`) by replacing O(N×M) fuzzy matching in `_refresh_market_browser()` with O(1) `catalog.get_item()`.
+- **Eliminated Onslaught / Inner-City `outpost_sidebar` OCR lag spikes** via static-stability gating, `240w` raw downscaling (`1,081 ms → 498 ms` cold), frame-diff caching (`0.36 ms` repeat), and exponential probe backoff.
+
 ## [0.2.0] - 2026-12-27
 
 ### Added

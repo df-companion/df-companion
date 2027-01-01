@@ -7,24 +7,38 @@
 
 ---
 
+## Screenshots
+
+![Live Run Dashboard](docs/screenshots/live-run.png)
+
+| Mini HUD Overlay | Loot Log |
+| :---: | :---: |
+| ![Mini HUD Overlay](docs/screenshots/mini-overlay.png) | ![Loot Log](docs/screenshots/loot-log.png) |
+
+![Market Price History](docs/screenshots/market-history.png)
+
+---
+
 ## Key Features
 
-- **Compact Mini HUD Overlay**: Always-on-top click-through HUD tucked cleanly into the bottom-right corner with `LK`/`MV` lock badge, clickable `>`/`||` pause and `–`/`+` minimize controls when unlocked, 1-line live shortcut strip, 25%–100% opacity, 75%–150% scale, per-row toggles, and flashing timer alerts.
-- **6-Tab Full Desktop Dashboard**:
+- **Compact Mini HUD Overlay**: Always-on-top click-through HUD tucked cleanly into the bottom-right corner with `LK`/`MV` lock badge, clickable `>`/`||` pause and `–`/`+` minimize controls when unlocked, **Live Loot Verdict (`TAKE` / `SKIP`)** row, 1-line live shortcut strip, 25%–100% opacity, 75%–150% scale, per-row toggles, and flashing timer alerts.
+- **8-Tab Full Desktop Dashboard**:
   1. **Live Run**: **Live EXP/hr** (configurable short window, default `60s`), **Moving Avg EXP/hr** (default `5m`), **Session EXP/hr**, **Level-Up ETA**, **Total $/hr**, Cash Gained, Scrap Total, Market Sell Total, Net EXP, Deaths/Level-Ups, and live charts. *(Base EXP/hr is hidden by default and can be enabled in Settings.)*
   2. **Loot Log**: Live loot table with cached popup crop thumbnails, offline Yard Scrap vs cached DFProfiler Market Sell values, `SCRAP` / `SELL` badges, and 2-click OCR correction with persistent **OCR Alias Learning**.
-  3. **Timers**: 1-click presets (`1h / 2h / 3h Boost`, `Drug / Buff`, `Outpost Attack`, UTC top-of-hour `Boss Cycle`), custom timer builder, `5m` / `1m` / expiry alerts, mute control, and non-blocking Windows chimes.
-  4. **History**: Saved session browser with tag filtering, historical charts & loot viewer, and 1-click **CSV export**.
-  5. **Calibrate**: DF1 window detection, **1-click Borderless Windowed** helper, **Windows Screen-Snipper style guided calibration** with live game freeze, instructions, and HUD samples, plus drag-and-resize boxes and OCR debug log.
-  6. **Settings**: Live Theme switching, Overlay & Dashboard Opacity, Overlay Scale, EXP/hr window lengths, toggleable HUD rows, Auto-Hide when unfocused, Trade Zone, Live Market Lookup toggle, OCR polling interval (wheel-guarded so scrolling never changes values accidentally), Loot search key, and **click-to-record Global Hotkeys** with validation & conflict detection.
-- **System Tray & Global Hotkeys**: Minimizes cleanly to the Windows System Tray on close.
+  3. **Market**: Searchable item browser across 737 scrappable/lootable items (weapons, armor, implants, ammo, meds, clothing, coats, hats) with interactive **historical price charts** (`24h` / `7d` / `30d` / `All`).
+  4. **Timers**: 1-click presets (`1h / 2h / 3h Boost`, `Drug / Buff`, `Outpost Attack`, UTC top-of-hour `Boss Cycle`), custom timer builder, `5m` / `1m` / expiry alerts, mute control, and non-blocking Windows chimes.
+  5. **History**: Saved session browser with tag filtering, historical charts & loot viewer, and 1-click **CSV export**.
+  6. **Performance**: Real-time CPU/RAM/OCR/UI telemetry, lag-spike verdict timeline, and hierarchical **flame chart** bottleneck breakdown.
+  7. **Calibrate**: DF1 window detection, **1-click Borderless Windowed** helper, **Windows Screen-Snipper style guided calibration** with live game freeze, instructions, and HUD samples, plus drag-and-resize boxes and OCR debug log.
+  8. **Settings**: Live Theme switching, Overlay & Dashboard Opacity, Overlay Scale, EXP/hr window lengths, toggleable HUD rows, Auto-Hide when unfocused, Trade Zone, Live Market Lookup toggle, OCR polling interval (wheel-guarded so scrolling never changes values accidentally), Loot search key, **click-to-record Global Hotkeys**, and **anonymous in-app Bug Reporting** (zero GitHub login required, auto-attaches a sanitized diagnostic `.zip`).
+- **Windows Desktop Polish**: Launches in under 1 second, prevents duplicate instances (re-launching focuses the existing window), uses a dark native title bar, clamps windows back on-screen if a monitor disconnects, writes rotating sanitized crash logs, and saves active sessions cleanly on Windows shutdown.
 
 ---
 
 ## Quick Install (Windows)
 
 ### Option A: Portable Release (Recommended — No Python Required)
-1. Download **`DF-Tracker-v0.2.0-win64-portable.zip`** from the [Releases](https://github.com/df-companion/df-companion/releases) page.
+1. Download **`DF-Companion-v0.3.0-win64-portable.zip`** from the [Releases](https://github.com/df-companion/df-companion/releases) page.
 2. Extract it anywhere (e.g. `C:\Games\DF Companion\`).
 3. Double-click **`install_desktop_shortcut.bat`** to create a **DF Companion** shortcut with its proper icon on your Desktop.
 4. Double-click the **DF Companion** Desktop icon to launch! *(All data is stored portably inside `data\` next to `DF Companion.exe`.)*
@@ -82,7 +96,7 @@ Click any shortcut box in **Settings → Global Hotkeys** to record a new keybin
 
 ```powershell
 .venv\Scripts\python.exe -m pip install pyinstaller
-powershell -NoProfile -ExecutionPolicy Bypass -File scripts\build_portable.ps1 -Version 0.2.0
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts\build_portable.ps1 -Version 0.3.0
 ```
 
 ## Contributing & License
