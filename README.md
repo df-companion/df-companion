@@ -84,10 +84,13 @@ Click any shortcut box in **Settings → Global Hotkeys** to record a new keybin
 
 ---
 
-## Safety & Privacy
+## Safety, Disclaimer & Privacy
 
-- **100% Read-Only Screen Capture**: Uses `mss` screen capture and Win32 window-geometry APIs only. Never reads game memory, injects DLLs, modifies game files, or sends automated inputs.
+> **Unofficial Tool — Use at Your Own Risk:** DF Companion is a fan-made tool and is **not** affiliated with, endorsed by, or approved by Dead Frontier or Creaky Corpse Ltd. Dead Frontier no longer formally approves player-made scripts or tools, and enforcement rules can be ambiguous or change at any time. While DF Companion only captures pixels on your screen (it never automates actions, sends inputs, reads memory, or touches game files), **using any third-party tool alongside Dead Frontier is strictly at your own risk.** The authors are not responsible for any account warnings, suspensions, or bans.
+
+- **Read-Only Screen Capture**: Uses `mss` screen capture and Win32 window-geometry APIs only. Never reads game memory, injects DLLs, modifies game files, or sends automated inputs/macros (0 player actions performed per frame).
 - **Offline-First & Rate-Limit Safe**: Bundled Dead Frontier Wiki item data gives instant offline Yard Scrap values. Optional DFProfiler Market lookups check the local SQLite TTL cache first, throttle requests (`>=1.5s`), and honor HTTP `429` cooldowns.
+- **Local-First Privacy**: Session data and loot crops stay in local SQLite. Nothing is uploaded automatically; optional bug reports scrub local paths and usernames before sending.
 - See [SECURITY.md](SECURITY.md) for details.
 
 ---
