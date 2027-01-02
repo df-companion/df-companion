@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 from collections import deque
+import functools
 import math
+import threading
 import time
 from typing import Deque, Optional
 
@@ -22,6 +24,14 @@ _CASH_JUMP_FRACTION = 0.25
 _BOOST_MISSES_TO_CLEAR = 5
 
 
+def _synchronized(fn):
+    @functools.wraps(fn)
+    def wrapper(self, *args, **kwargs):
+        with self._lock:
+            return fn(self, *args, **kwargs)
+    return wrapper
+
+
 class SessionEngine:
     def __init__(
         self,
@@ -35,6 +45,7 @@ class SessionEngine:
             raise ValueError("rolling_window_seconds must be positive and finite")
         if not math.isfinite(live_window_seconds) or live_window_seconds <= 0:
             raise ValueError("live_window_seconds must be positive and finite")
+        self._lock = threading.RLock()
         self._boost_multiplier = float(boost_multiplier)
         self._manual_boost_multiplier = float(boost_multiplier)
         self._boost_detected = False
@@ -70,32 +81,34 @@ class SessionEngine:
         self._live_cash_sum: int = 0
 
     def reset(self) -> None:
-        self._started_at = None
-        self._segment_started_at = None
-        self._active_accumulated = 0.0
-        self._is_paused = False
-        self._start_level = None
-        self._last_xp = None
-        self._pending_xp_drop = None
-        self._pending_level = None
-        self._xp_gained = 0
-        self._xp_lost = 0
-        self._deaths = 0
-        self._level_ups = 0
-        self._last_cash = None
-        self._pending_cash_drop = None
-        self._pending_cash_jump = None
-        self._cash_gained = 0
-        self._loot_scrap_total = 0
-        self._loot_market_total = 0
-        self._events.clear()
-        self._rolling_q.clear()
-        self._live_q.clear()
-        self._rolling_xp_sum = 0
-        self._rolling_cash_sum = 0
-        self._live_xp_sum = 0
-        self._live_cash_sum = 0
+        with self._lock:
+            self._started_at = None
+            self._segment_started_at = None
+            self._active_accumulated = 0.0
+            self._is_paused = False
+            self._start_level = None
+            self._last_xp = None
+            self._pending_xp_drop = None
+            self._pending_level = None
+            self._xp_gained = 0
+            self._xp_lost = 0
+            self._deaths = 0
+            self._level_ups = 0
+            self._last_cash = None
+            self._pending_cash_drop = None
+            self._pending_cash_jump = None
+            self._cash_gained = 0
+            self._loot_scrap_total = 0
+            self._loot_market_total = 0
+            self._events.clear()
+            self._rolling_q.clear()
+            self._live_q.clear()
+            self._rolling_xp_sum = 0
+            self._rolling_cash_sum = 0
+            self._live_xp_sum = 0
+            self._live_cash_sum = 0
 
+    @_synchronized
     def start(self, timestamp: Optional[float] = None) -> None:
         self.reset()
         now = time.time() if timestamp is None else float(timestamp)
@@ -104,6 +117,7 @@ class SessionEngine:
         self._active_accumulated = 0.0
         self._is_paused = False
 
+    @_synchronized
     def pause(self, timestamp: Optional[float] = None) -> None:
         if self._started_at is None or self._is_paused:
             return
@@ -113,6 +127,7 @@ class SessionEngine:
         self._segment_started_at = None
         self._is_paused = True
 
+    @_synchronized
     def resume(self, timestamp: Optional[float] = None) -> None:
         if self._started_at is None or not self._is_paused:
             return
@@ -120,6 +135,7 @@ class SessionEngine:
         self._segment_started_at = now
         self._is_paused = False
 
+    @_synchronized
     def set_boost_multiplier(self, multiplier: float) -> None:
         if not math.isfinite(multiplier) or multiplier <= 0:
             raise ValueError("boost_multiplier must be positive and finite")
@@ -128,6 +144,7 @@ class SessionEngine:
         self._boost_detected = False
         self._boost_misses = 0
 
+    @_synchronized
     def observe_boost(self, multiplier: Optional[float]) -> None:
         """Apply a boost read from the screen; None means no boost text was found."""
         if self._is_paused:
@@ -143,11 +160,12 @@ class SessionEngine:
                 self._boost_detected = False
 
     def _active_seconds_at(self, now: float) -> float:
-        if self._started_at is None:
-            return 0.0
-        if self._is_paused or self._segment_started_at is None:
-            return self._active_accumulated
-        return self._active_accumulated + max(0.0, now - self._segment_started_at)
+        with self._lock:
+            if self._started_at is None:
+                return 0.0
+            if self._is_paused or self._segment_started_at is None:
+                return self._active_accumulated
+            return self._active_accumulated + max(0.0, now - self._segment_started_at)
 
     @property
     def is_paused(self) -> bool:
@@ -191,12 +209,14 @@ class SessionEngine:
         self._live_xp_sum = l_xp
         self._live_cash_sum = l_cash
 
+    @_synchronized
     def set_live_window_seconds(self, seconds: float) -> None:
         if not math.isfinite(seconds) or seconds <= 0:
             raise ValueError("live_window_seconds must be positive and finite")
         self._live_window_seconds = float(seconds)
         self._rebuild_window_queues()
 
+    @_synchronized
     def set_rolling_window_seconds(self, seconds: float) -> None:
         if not math.isfinite(seconds) or seconds <= 0:
             raise ValueError("rolling_window_seconds must be positive and finite")
@@ -278,6 +298,7 @@ class SessionEngine:
     def _rolling_totals(self, active_seconds: float) -> tuple[int, int, float]:
         return self._window_totals(active_seconds, self._rolling_window_seconds)
 
+    @_synchronized
     def ingest_xp(
         self, reading: XpReading, timestamp: Optional[float] = None
     ) -> SessionSnapshot:
@@ -364,6 +385,7 @@ class SessionEngine:
         self._last_xp = reading
         self._pending_xp_drop = None
 
+    @_synchronized
     def ingest_cash(
         self, reading: CashReading | int, timestamp: Optional[float] = None
     ) -> SessionSnapshot:
@@ -428,6 +450,7 @@ class SessionEngine:
         self._last_cash = amount
         self._pending_cash_drop = None
 
+    @_synchronized
     def ingest_outpost_sidebar(
         self, reading: OutpostSidebarReading, timestamp: Optional[float] = None
     ) -> SessionSnapshot:
@@ -449,6 +472,7 @@ class SessionEngine:
             )
         return self.snapshot(now)
 
+    @_synchronized
     def record_loot(
         self,
         scrap_value: int = 0,
@@ -463,6 +487,7 @@ class SessionEngine:
             self._loot_market_total += max(0, int(market_value))
         return self.snapshot(now)
 
+    @_synchronized
     def to_session_record(
         self,
         ended_at: Optional[float] = None,
@@ -497,6 +522,7 @@ class SessionEngine:
             loot_market_total=snap.loot_market_total,
         )
 
+    @_synchronized
     def to_sample_record(
         self,
         session_id: int,
@@ -523,6 +549,7 @@ class SessionEngine:
             rolling_cash_per_hour=snap.rolling_cash_per_hour,
         )
 
+    @_synchronized
     def snapshot(self, timestamp: Optional[float] = None) -> SessionSnapshot:
         now = time.time() if timestamp is None else float(timestamp)
         active_seconds = self._active_seconds_at(now)
