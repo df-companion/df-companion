@@ -588,16 +588,16 @@ def test_preprocess_white_hud_crop_isolates_white_text_from_textured_asphalt_and
 
 def _render_textured_asphalt_white_hud_crop(
     text: str,
-    width: int = 290,
-    height: int = 34,
-    font_size: int = 15,
+    width: int = 360,
+    height: int = 40,
+    font_size: int = 18,
 ) -> Image.Image:
     rng = np.random.default_rng(180)
     base = rng.integers(90, 165, size=(height, width, 1), dtype=np.uint8)
     tint = rng.integers(-8, 9, size=(height, width, 3), dtype=np.int16)
     bg = np.clip(np.repeat(base, 3, axis=2).astype(np.int16) + tint, 0, 255).astype(np.uint8)
-    bg[2:14, 15:75] = np.clip(bg[2:14, 15:75].astype(np.int16) + 25, 0, 185).astype(np.uint8)
-    bg[16:30, 180:255] = (175, 145, 70)
+    bg[2:16, 15:90] = np.clip(bg[2:16, 15:90].astype(np.int16) + 25, 0, 185).astype(np.uint8)
+    bg[20:36, 220:320] = (175, 145, 70)
     image = Image.fromarray(bg, mode="RGB")
     draw = ImageDraw.Draw(image)
     font = _load_hud_font(font_size)
