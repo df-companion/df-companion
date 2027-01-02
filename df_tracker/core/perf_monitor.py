@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from collections import deque
 from dataclasses import dataclass
+import math
 import os
 import threading
 import time
@@ -103,7 +104,8 @@ class PerfMonitor:
         memory_mb: float = 0.0,
         timestamp: Optional[float] = None,
     ) -> bool:
-        val = max(0.0, float(ms))
+        raw = float(ms)
+        val = raw if math.isfinite(raw) and raw > 0.0 else 0.0
         is_spike = val >= self._ocr_spike_ms
         now_ts = time.time() if timestamp is None else float(timestamp)
         with self._lock:
@@ -138,7 +140,8 @@ class PerfMonitor:
         memory_mb: float = 0.0,
         timestamp: Optional[float] = None,
     ) -> bool:
-        val = max(0.0, float(ms))
+        raw = float(ms)
+        val = raw if math.isfinite(raw) and raw > 0.0 else 0.0
         is_spike = val >= self._ui_spike_ms
         now_ts = time.time() if timestamp is None else float(timestamp)
         with self._lock:

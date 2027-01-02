@@ -3,6 +3,7 @@ from __future__ import annotations
 import csv
 from dataclasses import replace
 import json
+import math
 from pathlib import Path
 import re
 import sqlite3
@@ -137,6 +138,11 @@ CREATE TABLE IF NOT EXISTS settings (
 """
 
 
+def _finite_float(value: float, default: float = 0.0) -> float:
+    f = float(value)
+    return f if math.isfinite(f) else default
+
+
 def _compact_item_key(name: str) -> str:
     lowered = str(name or "").strip().lower()
     lowered = re.sub(r"(?<=[a-z])0|0(?=[a-z])", "o", lowered)
@@ -179,9 +185,9 @@ class Database:
     def _row_to_session(row: sqlite3.Row) -> SessionRecord:
         return SessionRecord(
             id=row["id"],
-            started_at=row["started_at"],
+            started_at=float(row["started_at"] or 0.0),
             ended_at=row["ended_at"],
-            active_seconds=row["active_seconds"],
+            active_seconds=float(row["active_seconds"] or 0.0),
             tag=row["tag"],
             notes=row["notes"],
             start_level=row["start_level"],
@@ -191,11 +197,11 @@ class Database:
             net_xp=row["net_xp"],
             deaths=row["deaths"],
             level_ups=row["level_ups"],
-            boost_multiplier=row["boost_multiplier"],
-            session_xp_per_hour=row["session_xp_per_hour"],
-            base_xp_per_hour=row["base_xp_per_hour"],
+            boost_multiplier=float(row["boost_multiplier"] or 1.0),
+            session_xp_per_hour=float(row["session_xp_per_hour"] or 0.0),
+            base_xp_per_hour=float(row["base_xp_per_hour"] or 0.0),
             cash_gained=row["cash_gained"],
-            session_cash_per_hour=row["session_cash_per_hour"],
+            session_cash_per_hour=float(row["session_cash_per_hour"] or 0.0),
             loot_scrap_total=row["loot_scrap_total"],
             loot_market_total=row["loot_market_total"],
         )
@@ -214,9 +220,9 @@ class Database:
                 ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
-                    session.started_at,
-                    session.ended_at,
-                    session.active_seconds,
+                    _finite_float(session.started_at),
+                    None if session.ended_at is None else _finite_float(session.ended_at),
+                    _finite_float(session.active_seconds),
                     session.tag,
                     session.notes,
                     session.start_level,
@@ -226,11 +232,11 @@ class Database:
                     session.net_xp,
                     session.deaths,
                     session.level_ups,
-                    session.boost_multiplier,
-                    session.session_xp_per_hour,
-                    session.base_xp_per_hour,
+                    _finite_float(session.boost_multiplier, 1.0),
+                    _finite_float(session.session_xp_per_hour),
+                    _finite_float(session.base_xp_per_hour),
                     session.cash_gained,
-                    session.session_cash_per_hour,
+                    _finite_float(session.session_cash_per_hour),
                     session.loot_scrap_total,
                     session.loot_market_total,
                 ),
@@ -275,9 +281,9 @@ class Database:
                 WHERE id = ?
                 """,
                 (
-                    session.started_at,
-                    session.ended_at,
-                    session.active_seconds,
+                    _finite_float(session.started_at),
+                    None if session.ended_at is None else _finite_float(session.ended_at),
+                    _finite_float(session.active_seconds),
                     session.tag,
                     session.notes,
                     session.start_level,
@@ -287,11 +293,11 @@ class Database:
                     session.net_xp,
                     session.deaths,
                     session.level_ups,
-                    session.boost_multiplier,
-                    session.session_xp_per_hour,
-                    session.base_xp_per_hour,
+                    _finite_float(session.boost_multiplier, 1.0),
+                    _finite_float(session.session_xp_per_hour),
+                    _finite_float(session.base_xp_per_hour),
                     session.cash_gained,
-                    session.session_cash_per_hour,
+                    _finite_float(session.session_cash_per_hour),
                     session.loot_scrap_total,
                     session.loot_market_total,
                     session.id,
@@ -311,20 +317,20 @@ class Database:
         return SampleRecord(
             id=row["id"],
             session_id=row["session_id"],
-            timestamp=row["timestamp"],
-            active_seconds=row["active_seconds"],
+            timestamp=float(row["timestamp"] or 0.0),
+            active_seconds=float(row["active_seconds"] or 0.0),
             level=row["level"],
             current_xp=row["current_xp"],
             target_xp=row["target_xp"],
             xp_gained=row["xp_gained"],
             xp_lost=row["xp_lost"],
             net_xp=row["net_xp"],
-            session_xp_per_hour=row["session_xp_per_hour"],
-            rolling_xp_per_hour=row["rolling_xp_per_hour"],
+            session_xp_per_hour=float(row["session_xp_per_hour"] or 0.0),
+            rolling_xp_per_hour=float(row["rolling_xp_per_hour"] or 0.0),
             cash=row["cash"],
             cash_gained=row["cash_gained"],
-            session_cash_per_hour=row["session_cash_per_hour"],
-            rolling_cash_per_hour=row["rolling_cash_per_hour"],
+            session_cash_per_hour=float(row["session_cash_per_hour"] or 0.0),
+            rolling_cash_per_hour=float(row["rolling_cash_per_hour"] or 0.0),
         )
 
     def save_sample_and_session(
@@ -375,9 +381,9 @@ class Database:
                 WHERE id = ?
                 """,
                 (
-                    session.started_at,
-                    session.ended_at,
-                    session.active_seconds,
+                    _finite_float(session.started_at),
+                    None if session.ended_at is None else _finite_float(session.ended_at),
+                    _finite_float(session.active_seconds),
                     session.tag,
                     session.notes,
                     session.start_level,
@@ -387,11 +393,11 @@ class Database:
                     session.net_xp,
                     session.deaths,
                     session.level_ups,
-                    session.boost_multiplier,
-                    session.session_xp_per_hour,
-                    session.base_xp_per_hour,
+                    _finite_float(session.boost_multiplier, 1.0),
+                    _finite_float(session.session_xp_per_hour),
+                    _finite_float(session.base_xp_per_hour),
                     session.cash_gained,
-                    session.session_cash_per_hour,
+                    _finite_float(session.session_cash_per_hour),
                     session.loot_scrap_total,
                     session.loot_market_total,
                     session.id,
@@ -947,9 +953,9 @@ class Database:
             id=row["id"],
             name=row["name"],
             category=row["category"],
-            duration_seconds=row["duration_seconds"],
-            started_at=row["started_at"],
-            expires_at=row["expires_at"],
+            duration_seconds=float(row["duration_seconds"] or 0.0),
+            started_at=float(row["started_at"] or 0.0),
+            expires_at=float(row["expires_at"] or 0.0),
             is_active=bool(row["is_active"]),
             alerted_5m=bool(row["alerted_5m"]),
             alerted_1m=bool(row["alerted_1m"]),
@@ -1053,13 +1059,22 @@ class Database:
         ).fetchone()
         if row is None:
             return default
-        return json.loads(row["value"])
+        try:
+            return json.loads(row["value"])
+        except (TypeError, ValueError):
+            return default
 
     def list_settings(self) -> dict[str, Any]:
         rows = self._conn.execute(
             "SELECT key, value FROM settings ORDER BY key ASC"
         ).fetchall()
-        return {row["key"]: json.loads(row["value"]) for row in rows}
+        result: dict[str, Any] = {}
+        for row in rows:
+            try:
+                result[row["key"]] = json.loads(row["value"])
+            except (TypeError, ValueError):
+                continue
+        return result
 
     def delete_setting(self, key: str) -> bool:
         with self._conn:

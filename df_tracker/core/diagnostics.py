@@ -5,6 +5,7 @@ from dataclasses import dataclass
 import getpass
 import io
 import json
+import math
 import os
 from pathlib import Path
 import platform
@@ -98,6 +99,8 @@ def sanitize_text(text: str, *, extra_redactions: Sequence[str] = ()) -> str:
 def sanitize_value(value: Any, *, extra_redactions: Sequence[str] = ()) -> Any:
     if isinstance(value, str):
         return sanitize_text(value, extra_redactions=extra_redactions)
+    if isinstance(value, float) and not math.isfinite(value):
+        return None
     if isinstance(value, dict):
         return {
             sanitize_text(str(k), extra_redactions=extra_redactions): sanitize_value(

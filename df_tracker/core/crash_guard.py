@@ -18,6 +18,10 @@ MAX_LOG_BYTES = 512 * 1024
 LOG_BACKUP_COUNT = 3
 
 
+_HOOK_LOCK = threading.Lock()
+_HOOK_STACK: list[CrashGuardHandle] = []
+
+
 @dataclass
 class CrashGuardHandle:
     log_path: Path
@@ -26,15 +30,38 @@ class CrashGuardHandle:
     _prev_sys_hook: Any
     _prev_thread_hook: Any
     _fault_file: Optional[TextIO]
+    _sys_hook: Any = None
+    _thread_hook: Any = None
     _installed: bool = True
 
     def uninstall(self) -> None:
         if not self._installed:
             return
         self._installed = False
-        sys.excepthook = self._prev_sys_hook
-        if hasattr(threading, "excepthook"):
-            threading.excepthook = self._prev_thread_hook
+        with _HOOK_LOCK:
+            if self in _HOOK_STACK:
+                idx = _HOOK_STACK.index(self)
+                is_top = idx == len(_HOOK_STACK) - 1
+                _HOOK_STACK.pop(idx)
+                if is_top:
+                    if sys.excepthook is self._sys_hook:
+                        sys.excepthook = self._prev_sys_hook
+                    if (
+                        hasattr(threading, "excepthook")
+                        and threading.excepthook is self._thread_hook
+                    ):
+                        threading.excepthook = self._prev_thread_hook
+                elif idx < len(_HOOK_STACK):
+                    _HOOK_STACK[idx]._prev_sys_hook = self._prev_sys_hook
+                    _HOOK_STACK[idx]._prev_thread_hook = self._prev_thread_hook
+            else:
+                if sys.excepthook is self._sys_hook:
+                    sys.excepthook = self._prev_sys_hook
+                if (
+                    hasattr(threading, "excepthook")
+                    and threading.excepthook is self._thread_hook
+                ):
+                    threading.excepthook = self._prev_thread_hook
         if self._fault_file is not None:
             try:
                 faulthandler.disable()
@@ -130,11 +157,16 @@ def install_crash_handlers(
     if hasattr(threading, "excepthook"):
         threading.excepthook = _thread_hook
 
-    return CrashGuardHandle(
+    handle = CrashGuardHandle(
         log_path=log_path,
         logger=logger,
         _handler=handler,
         _prev_sys_hook=prev_sys_hook,
         _prev_thread_hook=prev_thread_hook,
         _fault_file=fault_file,
+        _sys_hook=_sys_hook,
+        _thread_hook=_thread_hook,
     )
+    with _HOOK_LOCK:
+        _HOOK_STACK.append(handle)
+    return handle

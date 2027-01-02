@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from collections import deque
+import math
 import time
 from typing import Deque, Optional
 
@@ -28,12 +29,12 @@ class SessionEngine:
         rolling_window_seconds: float = 300.0,
         live_window_seconds: float = 60.0,
     ) -> None:
-        if boost_multiplier <= 0:
-            raise ValueError("boost_multiplier must be positive")
-        if rolling_window_seconds <= 0:
-            raise ValueError("rolling_window_seconds must be positive")
-        if live_window_seconds <= 0:
-            raise ValueError("live_window_seconds must be positive")
+        if not math.isfinite(boost_multiplier) or boost_multiplier <= 0:
+            raise ValueError("boost_multiplier must be positive and finite")
+        if not math.isfinite(rolling_window_seconds) or rolling_window_seconds <= 0:
+            raise ValueError("rolling_window_seconds must be positive and finite")
+        if not math.isfinite(live_window_seconds) or live_window_seconds <= 0:
+            raise ValueError("live_window_seconds must be positive and finite")
         self._boost_multiplier = float(boost_multiplier)
         self._manual_boost_multiplier = float(boost_multiplier)
         self._boost_detected = False
@@ -120,8 +121,8 @@ class SessionEngine:
         self._is_paused = False
 
     def set_boost_multiplier(self, multiplier: float) -> None:
-        if multiplier <= 0:
-            raise ValueError("boost_multiplier must be positive")
+        if not math.isfinite(multiplier) or multiplier <= 0:
+            raise ValueError("boost_multiplier must be positive and finite")
         self._boost_multiplier = float(multiplier)
         self._manual_boost_multiplier = float(multiplier)
         self._boost_detected = False
@@ -131,7 +132,7 @@ class SessionEngine:
         """Apply a boost read from the screen; None means no boost text was found."""
         if self._is_paused:
             return
-        if multiplier is not None and multiplier > 0:
+        if multiplier is not None and math.isfinite(multiplier) and multiplier > 0:
             self._boost_multiplier = float(multiplier)
             self._boost_detected = True
             self._boost_misses = 0
@@ -191,14 +192,14 @@ class SessionEngine:
         self._live_cash_sum = l_cash
 
     def set_live_window_seconds(self, seconds: float) -> None:
-        if seconds <= 0:
-            raise ValueError("live_window_seconds must be positive")
+        if not math.isfinite(seconds) or seconds <= 0:
+            raise ValueError("live_window_seconds must be positive and finite")
         self._live_window_seconds = float(seconds)
         self._rebuild_window_queues()
 
     def set_rolling_window_seconds(self, seconds: float) -> None:
-        if seconds <= 0:
-            raise ValueError("rolling_window_seconds must be positive")
+        if not math.isfinite(seconds) or seconds <= 0:
+            raise ValueError("rolling_window_seconds must be positive and finite")
         self._rolling_window_seconds = float(seconds)
         self._rebuild_window_queues()
 
