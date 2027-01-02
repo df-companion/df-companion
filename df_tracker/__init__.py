@@ -1,4 +1,4 @@
 """DF Companion — Dead Frontier 1 OCR overlay and session companion."""
 
-__version__ = "0.3.2"
+__version__ = "0.3.3"
 GITHUB_REPO_URL = "https://github.com/df-companion/df-companion"

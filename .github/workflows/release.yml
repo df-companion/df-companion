@@ -6,9 +6,9 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: "Version string for dry-run build (e.g. 0.3.2)"
+        description: "Version string for dry-run build (e.g. 0.3.3)"
         required: false
-        default: "0.3.2"
+        default: "0.3.3"
 
 permissions:
   contents: write

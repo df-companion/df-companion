@@ -651,6 +651,7 @@ class TimerManagerStateMachine(RuleBasedStateMachine):
         self.store = _InMemoryTimerStore()
         self.mgr = TimerManager(db=self.store, clock=lambda: self.now)
         self.oracle: dict[int, TimerRecord] = {}
+        self.store_ids: set[int] = set()
 
     @rule(preset=st.sampled_from(list(TimerPreset)))
     def start_preset(self, preset: TimerPreset) -> None:
@@ -662,6 +663,7 @@ class TimerManagerStateMachine(RuleBasedStateMachine):
         assert math.isclose(rec.duration_seconds, dur, rel_tol=1e-9, abs_tol=1e-9)
         assert rec.category == category
         self.oracle[rec.id] = rec
+        self.store_ids.add(rec.id)
 
     @rule(
         name=st.text(alphabet="abcdefghijklmnopqrstuvwxyz0123456789 ", min_size=1, max_size=20).filter(lambda s: bool(s.strip())),
@@ -671,6 +673,7 @@ class TimerManagerStateMachine(RuleBasedStateMachine):
         rec = self.mgr.add_custom_timer(name, duration, started_at=self.now)
         assert rec.id is not None
         self.oracle[rec.id] = rec
+        self.store_ids.add(rec.id)
 
     @rule(timer_id=st.integers(min_value=1, max_value=30))
     def reset_timer(self, timer_id: int) -> None:
@@ -695,7 +698,8 @@ class TimerManagerStateMachine(RuleBasedStateMachine):
     @rule(timer_id=st.integers(min_value=1, max_value=30))
     def remove_timer(self, timer_id: int) -> None:
         removed = self.mgr.remove_timer(timer_id)
-        existed = self.oracle.pop(timer_id, None) is not None
+        existed = (self.oracle.pop(timer_id, None) is not None) or (timer_id in self.store_ids)
+        self.store_ids.discard(timer_id)
         assert removed == existed
 
     @rule(dt=st.floats(min_value=0.0, max_value=1_200.0, allow_nan=False, allow_infinity=False))

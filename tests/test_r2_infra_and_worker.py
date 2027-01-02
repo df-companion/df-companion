@@ -242,6 +242,7 @@ resetGlobals();
         ["node", str(harness)],
         capture_output=True,
         text=True,
+        encoding="utf-8",
         timeout=10,
         check=True,
     )

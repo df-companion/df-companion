@@ -3,6 +3,20 @@
 All notable changes to DF Companion are documented in this file.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Semantic Versioning](https://semver.org/).
 
+## [0.3.3] - 2027-01-03
+
+### Added
+- **Mission-critical verification suite**: Z3 SMT formal proofs (`tests/test_formal_z3.py`), Hypothesis stateful differential oracle tests (`tests/test_stateful_core_pbt.py`), data/capture deterministic simulation testing & fault injection (`tests/test_dst_data_and_capture.py`), Bombadil-style autonomous PySide6 UI exploration (`tests/test_ui_bombadil.py`), and adversarial Round 2–3 regression suites (548 tests total, 0 warnings, 91.47% coverage).
+
+### Fixed
+- **Chart crash & non-finite safety**: fixed a Windows access violation/segfault in `PriceHistoryChartWidget.paintEvent` on `NaN`/`Inf` prices, guarded `PerformanceChartWidget`, `format_rate_compact`, `format_elapsed_short`, and `datetime.fromtimestamp()` against non-finite and out-of-range values.
+- **SessionEngine concurrency & validation**: synchronized all public methods with `threading.RLock`, rejected non-finite (`NaN`/`Inf`) boost multipliers and window sizes, and stopped background OCR timing from mutating session queues off the UI thread.
+- **ItemCatalog numeric signatures & concurrency**: preserved legitimate caliber/model digits across 75 catalog items (e.g., `10 Gauge Shells`, `AA-12`, `BM14 Savage`) and made `reload_aliases()` swap atomically.
+- **Persistence, CSV & market safety**: neutralized spreadsheet formula injection (`=`, `+`, `-`, `@`, `\t`, `\r`) in CSV exports, sanitized non-finite floats before SQLite writes across `sessions`/`samples`/`timers`, guarded corrupt `settings` JSON rows, capped/validated `Retry-After` headers against `inf` lockouts, prevented ETag poisoning on empty/non-mapping 200 snapshot responses, and switched `build_price_snapshot.py` to atomic temp+`os.replace` writes with corrupt-gzip/NaN recovery.
+- **Capture, OCR & Win32 hardening**: added generation tracking to `ScreenGrabber.close()` so worker threads drop stale closed `mss` sessions, updated `mss.mss()` to `mss.MSS()`, guarded `RapidOcrEngine` against empty tuples/non-numeric confidence/`None` text/numpy box arrays, fixed `to_hud_text_mask` on zero-height images, guarded `to_diff_gray` on 0-channel/float arrays, guarded `ocr_parser.py` against `OverflowError` and 4300-digit `int()` limits, fixed `OutpostSidebarReading.to_xp_reading()` zero-target division, rejected `bool` in `virtual_key_code`, and made `find_matching_windows` skip transient `OSError`s.
+- **UI, crash guard & relay hardening**: replaced missing `Bebas Neue` ellipsis (`…`) with ASCII `...` on long overlay timer names, cleared stale `_fb_state` in `MiniHudOverlay.set_current_loot()`, added `_WheelGuardFilter` to `history_tag_filter`, guarded `DashboardWindow.load_settings_state` against corrupt values, guarded async calibrator emits after widget deletion, snapshotted bug-report data on the UI thread with worker `try/except`, locked `BackgroundPriceFetcher.stop()` and `crash_guard.install_crash_handlers()` with LIFO hook unlinking, and hardened the Cloudflare Worker bug-report relay (UTF-8 byte limits, validation before rate limit, Markdown/display injection escaping, depth-limited scrubbing, and R2 orphan cleanup).
+- **CI portability**: enforced UTF-8 decoding in the Node worker test harness and synced `TimerManagerStateMachine`'s reload oracle with `active_only=True`.
+
 ## [0.3.2] - 2027-01-02
 
 ### Fixed
