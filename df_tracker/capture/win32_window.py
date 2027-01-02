@@ -121,6 +121,8 @@ NON_GAME_PROCESSES: frozenset[str] = frozenset(
 
 
 def virtual_key_code(key: Union[str, int]) -> int:
+    if isinstance(key, bool):
+        raise TypeError("Boolean is not a valid virtual key code")
     if isinstance(key, int):
         if not (0 < key <= 0xFF):
             raise ValueError(f"Virtual key code out of range: {key}")
@@ -561,15 +563,18 @@ class Win32WindowHelper:
         fg_hwnd = self._backend.get_foreground_window()
         matches: list[WindowInfo] = []
         for hwnd in self._backend.enum_windows():
-            if not self._backend.is_window_visible(hwnd):
+            try:
+                if not self._backend.is_window_visible(hwnd):
+                    continue
+                title = self._backend.get_window_text(hwnd)
+                pid = self._backend.get_window_pid(hwnd)
+                process_name = self._backend.get_process_name(pid)
+                if not self._matches_window(title, process_name):
+                    continue
+                client_rect = self._backend.get_client_rect_screen(hwnd)
+                window_rect = self._backend.get_window_rect(hwnd)
+            except OSError:
                 continue
-            title = self._backend.get_window_text(hwnd)
-            pid = self._backend.get_window_pid(hwnd)
-            process_name = self._backend.get_process_name(pid)
-            if not self._matches_window(title, process_name):
-                continue
-            client_rect = self._backend.get_client_rect_screen(hwnd)
-            window_rect = self._backend.get_window_rect(hwnd)
             if client_rect is None or not client_rect.is_valid:
                 continue
             if window_rect is None:

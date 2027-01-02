@@ -164,9 +164,13 @@ function formatIssueBody(payload, attachmentMeta = {}) {
         lines.push(`- OS: \`${sanitizeInline(envInfo.os, 120)}\``);
       }
       if (envInfo.display && envInfo.display.width && envInfo.display.height) {
-        lines.push(
-          `- Display: \`${envInfo.display.width}x${envInfo.display.height} @ ${envInfo.display.device_pixel_ratio || 1}x\``
-        );
+        const dw = Number(envInfo.display.width);
+        const dh = Number(envInfo.display.height);
+        const dpr = Number(envInfo.display.device_pixel_ratio || 1);
+        if (Number.isFinite(dw) && dw > 0 && Number.isFinite(dh) && dh > 0) {
+          const safeDpr = Number.isFinite(dpr) && dpr > 0 ? dpr : 1;
+          lines.push(`- Display: \`${Math.round(dw)}x${Math.round(dh)} @ ${safeDpr}x\``);
+        }
       }
     }
     if (payload.bottleneck_summary) {
@@ -370,6 +374,7 @@ export default {
     try {
       issue = await ghResp.json();
     } catch {
+      await cleanupStored();
       return jsonResponse({ ok: false, error: "Invalid response from GitHub API" }, 502);
     }
     return jsonResponse(

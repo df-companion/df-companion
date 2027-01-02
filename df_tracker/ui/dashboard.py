@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from datetime import datetime
+import math
 from pathlib import Path
 from typing import Any, Mapping, Optional, Sequence, Union
 
@@ -3256,6 +3257,20 @@ class DashboardWindow(QMainWindow):
         self.ocr_debug_log.appendPlainText(line)
 
     def load_settings_state(self, settings: Mapping[str, Any]) -> None:
+        def _safe_float(value: Any, default: float) -> float:
+            try:
+                parsed = float(value)
+            except (TypeError, ValueError, OverflowError):
+                return default
+            return parsed if math.isfinite(parsed) else default
+
+        def _safe_int(value: Any, default: int) -> int:
+            try:
+                parsed = float(value)
+            except (TypeError, ValueError, OverflowError):
+                return default
+            return int(round(parsed)) if math.isfinite(parsed) else default
+
         self._loading_settings = True
         try:
             theme_id = str(settings.get("theme_id") or DEFAULT_THEME_ID)
@@ -3263,15 +3278,15 @@ class DashboardWindow(QMainWindow):
             if idx >= 0:
                 self.theme_combo.setCurrentIndex(idx)
 
-            ov_op = int(round(float(settings.get("overlay_opacity", DEFAULT_OVERLAY_OPACITY)) * 100))
+            ov_op = int(round(_safe_float(settings.get("overlay_opacity", DEFAULT_OVERLAY_OPACITY), DEFAULT_OVERLAY_OPACITY) * 100))
             self.overlay_opacity_slider.setValue(max(25, min(100, ov_op)))
             self.overlay_opacity_value_label.setText(f"{self.overlay_opacity_slider.value()}%")
 
-            dash_op = int(round(float(settings.get("dashboard_opacity", DEFAULT_DASHBOARD_OPACITY)) * 100))
+            dash_op = int(round(_safe_float(settings.get("dashboard_opacity", DEFAULT_DASHBOARD_OPACITY), DEFAULT_DASHBOARD_OPACITY) * 100))
             self.dashboard_opacity_slider.setValue(max(60, min(100, dash_op)))
             self.dashboard_opacity_value_label.setText(f"{self.dashboard_opacity_slider.value()}%")
 
-            ov_scale = int(round(float(settings.get("overlay_scale", DEFAULT_OVERLAY_SCALE)) * 100))
+            ov_scale = int(round(_safe_float(settings.get("overlay_scale", DEFAULT_OVERLAY_SCALE), DEFAULT_OVERLAY_SCALE) * 100))
             self.overlay_scale_slider.setValue(max(75, min(150, ov_scale)))
             self.overlay_scale_value_label.setText(f"{self.overlay_scale_slider.value()}%")
 
@@ -3293,16 +3308,16 @@ class DashboardWindow(QMainWindow):
 
             self.live_market_checkbox.setChecked(bool(settings.get("live_market_lookup", True)))
             self.min_loot_take_spin.setValue(
-                max(0, int(settings.get("min_loot_take_value", 10_000)))
+                max(0, _safe_int(settings.get("min_loot_take_value", 10_000), 10_000))
             )
             self.poll_interval_spinbox.setValue(
-                max(0.25, min(5.0, float(settings.get("poll_interval_seconds", 1.0))))
+                max(0.25, min(5.0, _safe_float(settings.get("poll_interval_seconds", 1.0), 1.0)))
             )
             self.live_window_spinbox.setValue(
-                max(10, min(300, int(settings.get("live_window_seconds", 60))))
+                max(10, min(300, _safe_int(settings.get("live_window_seconds", 60), 60)))
             )
             self.rolling_window_spinbox.setValue(
-                max(60, min(1800, int(settings.get("rolling_window_seconds", 300))))
+                max(60, min(1800, _safe_int(settings.get("rolling_window_seconds", 300), 300)))
             )
             self.loot_key_input.setText(str(settings.get("loot_search_key") or "F").upper())
             self.save_crops_checkbox.setChecked(bool(settings.get("save_crop_thumbnails", True)))

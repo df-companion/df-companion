@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+import math
 import threading
 from typing import Any, Callable, Mapping, Optional, Union
 
@@ -11,7 +12,14 @@ from df_tracker.capture.win32_window import WindowRect
 
 
 def _clamp01(value: float) -> float:
-    return max(0.0, min(1.0, float(value)))
+    f = float(value)
+    if math.isnan(f):
+        return 0.0
+    if f <= 0.0:
+        return 0.0
+    if f >= 1.0:
+        return 1.0
+    return f
 
 
 @dataclass(frozen=True)
@@ -38,12 +46,13 @@ class NormalizedRegion:
 
     @classmethod
     def from_dict(cls, data: Mapping[str, Any]) -> NormalizedRegion:
-        return cls(
-            x=float(data["x"]),
-            y=float(data["y"]),
-            w=float(data["w"]),
-            h=float(data["h"]),
-        )
+        x = float(data["x"])
+        y = float(data["y"])
+        w = float(data["w"])
+        h = float(data["h"])
+        if not all(math.isfinite(v) for v in (x, y, w, h)):
+            raise ValueError("Region coordinates must be finite")
+        return cls(x=x, y=y, w=w, h=h)
 
 
 @dataclass(frozen=True)
@@ -130,10 +139,20 @@ def to_diff_gray(image: Union[Image.Image, np.ndarray]) -> np.ndarray:
         if arr.ndim == 2 and arr.dtype == np.uint8:
             return arr
         if arr.ndim == 3:
-            r = arr[..., 0].astype(np.uint16)
-            g = arr[..., 1].astype(np.uint16)
-            b = arr[..., 2].astype(np.uint16)
-            return ((r * 77 + g * 150 + b * 29) >> 8).astype(np.uint8)
+            if arr.shape[2] == 1:
+                arr = arr[..., 0]
+            elif arr.shape[2] >= 3:
+                r = arr[..., 0].astype(np.uint16)
+                g = arr[..., 1].astype(np.uint16)
+                b = arr[..., 2].astype(np.uint16)
+                return ((r * 77 + g * 150 + b * 29) >> 8).astype(np.uint8)
+            else:
+                arr = arr[..., 0]
+        if np.issubdtype(arr.dtype, np.floating):
+            finite = np.where(np.isfinite(arr), arr, 0.0)
+            if finite.size > 0 and float(finite.max()) <= 1.0 and float(finite.min()) >= 0.0:
+                return np.clip(finite * 255.0, 0.0, 255.0).astype(np.uint8)
+            return np.clip(finite, 0.0, 255.0).astype(np.uint8)
         return arr.astype(np.uint8, copy=False)
 
     w, h = image.size
@@ -157,6 +176,9 @@ def frame_diff_score(
     curr_arr = to_diff_gray(curr_image)
 
     if prev_arr.size == 0 or curr_arr.size == 0:
+        return 0.0
+
+    if prev_arr.ndim != 2 or curr_arr.ndim != 2:
         return 0.0
 
     if prev_arr.shape != curr_arr.shape:
@@ -380,16 +402,20 @@ class ScreenGrabber:
         self._local = threading.local()
         self._lock = threading.Lock()
         self._sessions: list[Any] = []
+        self._generation = 0
 
     def _get_session(self) -> Any:
         # mss holds Win32 GDI handles per thread, so each thread gets its own session.
-        session = getattr(self._local, "session", None)
-        if session is None:
+        with self._lock:
+            gen = self._generation
+        entry = getattr(self._local, "session", None)
+        if entry is None or entry[1] != gen:
             session = self._mss_factory()
-            self._local.session = session
+            self._local.session = (session, gen)
             with self._lock:
                 self._sessions.append(session)
-        return session
+            return session
+        return entry[0]
 
     def grab_rect(self, rect: PixelRect) -> Image.Image:
         if not rect.is_valid:
@@ -406,6 +432,7 @@ class ScreenGrabber:
 
     def close(self) -> None:
         with self._lock:
+            self._generation += 1
             sessions = list(self._sessions)
             self._sessions.clear()
         for session in sessions:

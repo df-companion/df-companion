@@ -44,6 +44,8 @@ class ChartPoint:
 
 def format_rate_compact(value: float, *, prefix: str = "") -> str:
     val = float(value)
+    if not math.isfinite(val):
+        return f"{prefix}--"
     sign = "-" if val < 0 else ""
     mag = abs(val)
     if mag >= 1_000_000_000:
@@ -58,7 +60,10 @@ def format_rate_compact(value: float, *, prefix: str = "") -> str:
 
 
 def format_elapsed_short(seconds: float) -> str:
-    total = max(0, int(round(float(seconds))))
+    val = float(seconds)
+    if not math.isfinite(val):
+        return "--:--"
+    total = max(0, int(round(val)))
     hours, rem = divmod(total, 3600)
     minutes, secs = divmod(rem, 60)
     if hours > 0:
@@ -67,10 +72,15 @@ def format_elapsed_short(seconds: float) -> str:
 
 
 def _nice_ceiling(max_value: float, minimum: float = 100.0) -> float:
-    val = max(float(max_value), 0.0)
+    raw = float(max_value)
+    if not math.isfinite(raw):
+        return minimum
+    val = max(raw, 0.0)
     if val <= 0.0:
         return minimum
     padded = val * 1.15
+    if not math.isfinite(padded) or padded <= 0.0:
+        return minimum
     exponent = math.floor(math.log10(padded))
     magnitude = 10.0**exponent
     fraction = padded / magnitude
@@ -1117,7 +1127,14 @@ class PriceHistoryChartWidget(QWidget):
     ) -> None:
         self._item_name = str(item_name or "").strip()
         self._range_label = str(range_label or "All")
-        self._points = sorted(points, key=lambda p: p.timestamp)
+        valid_points = [
+            p
+            for p in points
+            if math.isfinite(float(p.timestamp))
+            and math.isfinite(float(p.min_price))
+            and (p.avg_price is None or math.isfinite(float(p.avg_price)))
+        ]
+        self._points = sorted(valid_points, key=lambda p: p.timestamp)
         self._scrap_value = max(0, int(scrap_value))
         self._hovered_index = None
         self.update()
@@ -1131,9 +1148,13 @@ class PriceHistoryChartWidget(QWidget):
     def _price_bounds(self) -> tuple[float, float]:
         values: list[float] = []
         for p in self._points:
-            values.append(float(p.min_price))
-            if p.avg_price is not None and p.avg_price > 0:
-                values.append(float(p.avg_price))
+            mp = float(p.min_price)
+            if math.isfinite(mp):
+                values.append(mp)
+            if p.avg_price is not None:
+                ap = float(p.avg_price)
+                if math.isfinite(ap) and ap > 0:
+                    values.append(ap)
         if self._scrap_value > 0:
             values.append(float(self._scrap_value))
         if not values:

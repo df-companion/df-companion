@@ -943,7 +943,10 @@ class VisualCalibratorWidget(QWidget):
                     results[key] = self._run_region_ocr_crop(key, crop)
                 except Exception as exc:
                     results[key] = f"OCR error: {exc}"
-            self._ocr_preview_ready.emit(gen, results)
+            try:
+                self._ocr_preview_ready.emit(gen, results)
+            except RuntimeError:
+                return
 
         threading.Thread(
             target=_worker,

@@ -3,6 +3,7 @@ from __future__ import annotations
 import argparse
 import gzip
 import json
+import math
 import os
 from pathlib import Path
 import subprocess
@@ -10,6 +11,7 @@ import sys
 import tempfile
 import time
 from typing import Mapping
+import zlib
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO_ROOT))
@@ -25,10 +27,13 @@ from df_tracker.data.market_client import (  # noqa: E402
 def load_existing_snapshot(path: Path) -> dict:
     if not path.exists():
         return {"items": {}, "category_ts": {}}
-    raw = path.read_bytes()
-    if raw[:2] == b"\x1f\x8b":
-        raw = gzip.decompress(raw)
-    data = json.loads(raw.decode("utf-8"))
+    try:
+        raw = path.read_bytes()
+        if raw[:2] == b"\x1f\x8b":
+            raw = gzip.decompress(raw)
+        data = json.loads(raw.decode("utf-8"))
+    except (OSError, EOFError, zlib.error, UnicodeDecodeError, json.JSONDecodeError):
+        return {"items": {}, "category_ts": {}}
     if not isinstance(data, dict):
         return {"items": {}, "category_ts": {}}
     data.setdefault("items", {})
@@ -107,10 +112,13 @@ def _build_catalog_lookup(catalog_items: list[dict]) -> tuple[dict[str, str], li
 def load_existing_history(path: Path) -> dict:
     if not path.exists():
         return {"trade_zone": "Outpost Zone", "items": {}}
-    raw = path.read_bytes()
-    if raw[:2] == b"\x1f\x8b":
-        raw = gzip.decompress(raw)
-    data = json.loads(raw.decode("utf-8"))
+    try:
+        raw = path.read_bytes()
+        if raw[:2] == b"\x1f\x8b":
+            raw = gzip.decompress(raw)
+        data = json.loads(raw.decode("utf-8"))
+    except (OSError, EOFError, zlib.error, UnicodeDecodeError, json.JSONDecodeError):
+        return {"trade_zone": "Outpost Zone", "items": {}}
     if not isinstance(data, dict):
         return {"trade_zone": "Outpost Zone", "items": {}}
     data.setdefault("trade_zone", "Outpost Zone")
@@ -133,7 +141,13 @@ def _downsample_points(
     recent: list[list[int]] = []
     buckets: dict[int, list[int]] = {}
     for pt in points:
-        ts = int(pt[0])
+        try:
+            raw_ts = float(pt[0])
+            if not math.isfinite(raw_ts):
+                continue
+            ts = int(raw_ts)
+        except (TypeError, ValueError, OverflowError, IndexError):
+            continue
         if ts < cutoff:
             continue
         if ts >= ds_cutoff:
@@ -161,11 +175,22 @@ def append_history_snapshot(
     downsample_after_days: int = 7,
     downsample_bucket_seconds: int = 21600,
 ) -> dict:
-    hist_items: dict[str, list[list[int]]] = {
-        str(k): [list(pt) for pt in v if isinstance(pt, list) and len(pt) >= 2]
-        for k, v in dict(history.get("items") or {}).items()
-        if isinstance(v, list)
-    }
+    hist_items: dict[str, list[list[int]]] = {}
+    for k, v in dict(history.get("items") or {}).items():
+        if not isinstance(v, list):
+            continue
+        clean_pts: list[list[int]] = []
+        for pt in v:
+            if not (isinstance(pt, list) and len(pt) >= 2):
+                continue
+            try:
+                raw_ts = float(pt[0])
+            except (TypeError, ValueError):
+                continue
+            if not math.isfinite(raw_ts):
+                continue
+            clean_pts.append(list(pt))
+        hist_items[str(k)] = clean_pts
 
     for item_name, entry in items_map.items():
         if not isinstance(entry, Mapping):

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from enum import Enum
+import math
 from pathlib import Path
 import queue
 import threading
@@ -201,7 +202,11 @@ class RapidOcrEngine:
                 raw_output = engine(arr)
         if self._on_ocr_timing is not None:
             self._on_ocr_timing((time.perf_counter() - t0) * 1000.0)
-        items = raw_output[0] if isinstance(raw_output, tuple) else raw_output
+        items = (
+            (raw_output[0] if raw_output else None)
+            if isinstance(raw_output, tuple)
+            else raw_output
+        )
         if not items:
             return []
 
@@ -209,11 +214,21 @@ class RapidOcrEngine:
         for entry in items:
             if not entry or len(entry) < 2:
                 continue
-            raw_box = entry[0] or ()
+            raw_box = () if entry[0] is None else entry[0]
+            if entry[1] is None:
+                continue
             text = str(entry[1]).strip()
             if not text:
                 continue
-            conf = float(entry[2]) if len(entry) >= 3 and entry[2] is not None else 1.0
+            if len(entry) >= 3 and entry[2] is not None:
+                try:
+                    conf = float(entry[2])
+                except (TypeError, ValueError):
+                    conf = 0.0
+                if not math.isfinite(conf):
+                    conf = 0.0
+            else:
+                conf = 1.0
             box_pts: tuple[tuple[float, float], ...] = tuple(
                 (float(pt[0]), float(pt[1])) for pt in raw_box if len(pt) >= 2
             )
@@ -466,6 +481,8 @@ def to_hud_text_mask(
 ) -> np.ndarray:
     """Compact uint8 binary mask of bright HUD text pixels, ignoring dark/midtone 3D background."""
     pil_img = _coerce_pil_image(image).convert("RGB")
+    if pil_img.width == 0 or pil_img.height == 0:
+        return np.zeros((0, 0), dtype=np.uint8)
     if pil_img.width > 128 or pil_img.height > 48:
         pil_img = pil_img.resize(
             (min(128, pil_img.width), min(48, pil_img.height)),
