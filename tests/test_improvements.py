@@ -768,6 +768,8 @@ def test_onboarding_welcome_copy_uses_plain_language() -> None:
         assert "injection" not in texts
         assert "screenshot" in texts
         assert "outpost" in texts
+        assert "use at your own risk" in texts
+        assert "no longer formally approves" in texts
 
         emitted: list[bool] = []
         dlg.customize_overlay_requested.connect(lambda: emitted.append(True))

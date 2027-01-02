@@ -1953,6 +1953,16 @@ class DashboardWindow(QMainWindow):
         diag_note.setWordWrap(True)
         diag_layout.addWidget(diag_note)
 
+        self.disclaimer_label = QLabel(
+            "Unofficial tool — use at your own risk. Dead Frontier no longer formally "
+            "approves player-made scripts/tools; DF Companion only captures screen pixels "
+            "with zero automated actions.",
+            diag_group,
+        )
+        self.disclaimer_label.setProperty("role", "muted")
+        self.disclaimer_label.setWordWrap(True)
+        diag_layout.addWidget(self.disclaimer_label)
+
         self.bug_report_include_crop_checkbox = QCheckBox(
             "Include last loot popup crop image in bug report", diag_group
         )

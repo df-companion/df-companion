@@ -188,6 +188,27 @@ class OnboardingWizardDialog(QDialog):
         session_note.setWordWrap(True)
         layout.addWidget(session_note)
 
+        disclaimer_card = QFrame(page)
+        disclaimer_card.setProperty("card", True)
+        disclaimer_card.setStyleSheet(
+            "border: 1px solid rgba(217, 90, 61, 150); "
+            "background-color: rgba(217, 90, 61, 28); border-radius: 6px;"
+        )
+        dc_layout = QVBoxLayout(disclaimer_card)
+        dc_layout.setContentsMargins(12, 10, 12, 10)
+        dc_layout.setSpacing(4)
+        disclaimer_lbl = QLabel(
+            "<b>Unofficial Tool — Use at Your Own Risk:</b> Dead Frontier no longer "
+            "formally approves player-made scripts or tools, and enforcement rules can "
+            "be ambiguous. DF Companion only captures pixels like a screenshot and "
+            "performs zero in-game actions, but using any third-party tool is strictly "
+            "at your own risk.",
+            disclaimer_card,
+        )
+        disclaimer_lbl.setWordWrap(True)
+        dc_layout.addWidget(disclaimer_lbl)
+        layout.addWidget(disclaimer_card)
+
         status_card = QFrame(page)
         status_card.setProperty("card", True)
         sc_layout = QVBoxLayout(status_card)
