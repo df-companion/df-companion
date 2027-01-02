@@ -53,10 +53,12 @@ class BackgroundPriceFetcher:
                 self._thread.start()
 
     def stop(self, timeout: float = 2.0) -> None:
-        self._stop_event.set()
+        with self._lock:
+            self._stop_event.set()
+            thread = self._thread
         self._queue.put(None)
-        if self._thread is not None:
-            self._thread.join(timeout=timeout)
+        if thread is not None:
+            thread.join(timeout=timeout)
 
     def _forget(self, key: _PriceKey) -> None:
         with self._lock:

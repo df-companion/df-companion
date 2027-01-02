@@ -723,6 +723,7 @@ class TimerManagerStateMachine(RuleBasedStateMachine):
     @rule()
     def reload_from_store(self) -> None:
         self.mgr.reload()
+        self.oracle = {tid: t for tid, t in self.oracle.items() if t.is_active}
 
     @invariant()
     def active_states_match_oracle(self) -> None:

@@ -169,8 +169,10 @@ def install_crash_handlers(
     )
     handle_ref.append(handle)
     with _HOOK_LOCK:
+        handle._prev_sys_hook = sys.excepthook
+        handle._prev_thread_hook = getattr(threading, "excepthook", None)
         _HOOK_STACK.append(handle)
-    sys.excepthook = _sys_hook
-    if hasattr(threading, "excepthook"):
-        threading.excepthook = _thread_hook
+        sys.excepthook = _sys_hook
+        if hasattr(threading, "excepthook"):
+            threading.excepthook = _thread_hook
     return handle
