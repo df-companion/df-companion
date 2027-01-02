@@ -44,12 +44,12 @@ PriceLookup = Callable[[str], Optional[int]]
 def determine_valuation_action(
     scrap_total: int, market_total: int, has_market_price: bool
 ) -> tuple[int, ValuationAction]:
-    if has_market_price and market_total > scrap_total:
-        return market_total, ValuationAction.SELL
-    if scrap_total > 0:
-        return scrap_total, ValuationAction.SCRAP
-    if has_market_price and market_total > 0:
-        return market_total, ValuationAction.SELL
+    scrap = max(0, scrap_total)
+    market = max(0, market_total)
+    if has_market_price and market > scrap:
+        return market, ValuationAction.SELL
+    if scrap > 0:
+        return scrap, ValuationAction.SCRAP
     return 0, ValuationAction.UNKNOWN
 
 
@@ -439,6 +439,7 @@ class ValuationEngine:
             forced_canonical_name=canonical_name,
             event_id=current.event_id,
         )
+        updated = replace(updated, discarded=current.discarded)
         self._entries[index] = updated
         self._persist_updated_entry(updated)
 
@@ -480,6 +481,7 @@ class ValuationEngine:
                 forced_canonical_name=forced,
                 event_id=entry.event_id,
             )
+            updated = replace(updated, discarded=entry.discarded)
             recomputed.append(updated)
             if updated != entry:
                 self._persist_updated_entry(updated)

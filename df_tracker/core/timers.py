@@ -38,7 +38,7 @@ class TimerStore(Protocol):
 def seconds_until_next_boss_cycle(now: float) -> float:
     # Dead Frontier 1 boss cycles reset every UTC top of the hour (:00:00).
     remainder = float(now) % 3_600.0
-    if remainder == 0.0:
+    if remainder <= 0.0 or remainder >= 3_600.0:
         return 3_600.0
     return 3_600.0 - remainder
 

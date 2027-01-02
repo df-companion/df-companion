@@ -296,7 +296,12 @@ def parse_outpost_sidebar(text: str) -> Optional[OutpostSidebarReading]:
 
     percent: Optional[float] = None
     if current_xp is not None and target_xp is not None and target_xp > 0:
-        percent = round((current_xp / target_xp) * 100.0, 2)
+        try:
+            percent = round((current_xp / target_xp) * 100.0, 2)
+        except OverflowError:
+            current_xp = None
+            target_xp = None
+            percent = None
 
     boost_multiplier = round(1.0 + (exp_boost_percent / 100.0), 4)
 
@@ -336,7 +341,10 @@ def parse_inner_city_xp(text: str) -> Optional[XpReading]:
     if target_xp <= 0:
         return None
 
-    computed_percent = (current_xp / target_xp) * 100.0
+    try:
+        computed_percent = (current_xp / target_xp) * 100.0
+    except OverflowError:
+        return None
     if abs(computed_percent - percent) > _PERCENT_TOLERANCE:
         return None
 
