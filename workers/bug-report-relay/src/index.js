@@ -19,7 +19,10 @@ function jsonResponse(body, status = 200) {
   });
 }
 
-function scrubPaths(value) {
+function scrubPaths(value, depth = 0) {
+  if (depth > 16) {
+    return null;
+  }
   if (typeof value === "string") {
     return value
       .replace(WIN_USER_BS_RE, "$1\\" + "Users" + "\\<redacted>")
@@ -28,16 +31,32 @@ function scrubPaths(value) {
       .replace(UNIX_HOME_RE, "/home/<redacted>");
   }
   if (Array.isArray(value)) {
-    return value.map(scrubPaths);
+    return value.map((item) => scrubPaths(item, depth + 1));
   }
   if (value && typeof value === "object") {
     const out = {};
     for (const [k, v] of Object.entries(value)) {
-      out[scrubPaths(k)] = scrubPaths(v);
+      const safeKey = scrubPaths(k, depth + 1);
+      if (k === "attachment_zip_base64") {
+        out[safeKey] = v;
+      } else {
+        out[safeKey] = scrubPaths(v, depth + 1);
+      }
     }
     return out;
   }
   return value;
+}
+
+function escapeFence(text) {
+  return String(text || "").replace(/```/g, "`\u200b``");
+}
+
+function sanitizeInline(text, maxLen) {
+  return String(text || "")
+    .replace(/[`\r\n]+/g, " ")
+    .trim()
+    .slice(0, maxLen);
 }
 
 async function sha256Hex(input) {
@@ -116,7 +135,7 @@ function decodeAndValidateZip(b64) {
 }
 
 function formatIssueBody(payload, attachmentMeta = {}) {
-  const version = String(payload.app_version || "unknown").slice(0, 32);
+  const version = sanitizeInline(payload.app_version || "unknown", 32) || "unknown";
   const lines = [
     "## Summary",
     String(payload.description || "").slice(0, 4000),
@@ -142,7 +161,7 @@ function formatIssueBody(payload, attachmentMeta = {}) {
     if (payload.environment && typeof payload.environment === "object") {
       const envInfo = payload.environment;
       if (envInfo.os) {
-        lines.push(`- OS: \`${String(envInfo.os).slice(0, 120)}\``);
+        lines.push(`- OS: \`${sanitizeInline(envInfo.os, 120)}\``);
       }
       if (envInfo.display && envInfo.display.width && envInfo.display.height) {
         lines.push(
@@ -151,7 +170,7 @@ function formatIssueBody(payload, attachmentMeta = {}) {
       }
     }
     if (payload.bottleneck_summary) {
-      lines.push(`- Bottleneck: ${String(payload.bottleneck_summary).slice(0, 240)}`);
+      lines.push(`- Bottleneck: ${sanitizeInline(payload.bottleneck_summary, 240)}`);
     }
     if (payload.performance && typeof payload.performance === "object") {
       lines.push(
@@ -159,7 +178,7 @@ function formatIssueBody(payload, attachmentMeta = {}) {
         "<details><summary>Performance Summary</summary>",
         "",
         "```json",
-        JSON.stringify(payload.performance, null, 2).slice(0, 6000),
+        escapeFence(JSON.stringify(payload.performance, null, 2).slice(0, 6000)),
         "```",
         "</details>"
       );
@@ -170,7 +189,7 @@ function formatIssueBody(payload, attachmentMeta = {}) {
         "<details><summary>OCR Debug Log (last 80 lines)</summary>",
         "",
         "```text",
-        payload.ocr_debug_lines.slice(-80).join("\n").slice(0, 8000),
+        escapeFence(payload.ocr_debug_lines.slice(-80).join("\n").slice(0, 8000)),
         "```",
         "</details>"
       );
@@ -181,7 +200,7 @@ function formatIssueBody(payload, attachmentMeta = {}) {
         "<details><summary>Recent Errors</summary>",
         "",
         "```text",
-        payload.recent_errors.slice(-20).join("\n").slice(0, 4000),
+        escapeFence(payload.recent_errors.slice(-20).join("\n").slice(0, 4000)),
         "```",
         "</details>"
       );
@@ -204,7 +223,12 @@ export default {
       if (!env.REPORTS_BUCKET) {
         return jsonResponse({ ok: false, error: "Not found" }, 404);
       }
-      const obj = await env.REPORTS_BUCKET.get(`reports/${filename}`);
+      let obj;
+      try {
+        obj = await env.REPORTS_BUCKET.get(`reports/${filename}`);
+      } catch {
+        return jsonResponse({ ok: false, error: "Storage error" }, 502);
+      }
       if (!obj) {
         return jsonResponse({ ok: false, error: "Not found" }, 404);
       }
@@ -227,21 +251,14 @@ export default {
       return jsonResponse({ ok: false, error: "Payload too large" }, 413);
     }
 
-    const allowed = await checkRateLimit(request);
-    if (!allowed) {
-      return jsonResponse(
-        { ok: false, error: "Rate limit reached. Please try again in 15 minutes." },
-        429
-      );
-    }
-
     let rawText;
     try {
       rawText = await request.text();
     } catch {
       return jsonResponse({ ok: false, error: "Could not read request body" }, 400);
     }
-    if (rawText.length > MAX_BODY_BYTES) {
+    const bodyByteLength = new TextEncoder().encode(rawText).byteLength;
+    if (bodyByteLength > MAX_BODY_BYTES) {
       return jsonResponse({ ok: false, error: "Payload too large" }, 413);
     }
 
@@ -251,12 +268,23 @@ export default {
     } catch {
       return jsonResponse({ ok: false, error: "Invalid JSON" }, 400);
     }
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+      return jsonResponse({ ok: false, error: "Invalid JSON object" }, 400);
+    }
 
-    const clean = scrubPaths(parsed || {});
-    const title = String(clean.title || "").trim().slice(0, 140);
-    const description = String(clean.description || "").trim().slice(0, 4000);
+    const clean = scrubPaths(parsed);
+    const title = sanitizeInline(typeof clean.title === "string" ? clean.title : "", 140);
+    const description = (typeof clean.description === "string" ? clean.description : "").trim().slice(0, 4000);
     if (!title || !description) {
       return jsonResponse({ ok: false, error: "Title and description are required." }, 400);
+    }
+
+    const allowed = await checkRateLimit(request);
+    if (!allowed) {
+      return jsonResponse(
+        { ok: false, error: "Rate limit reached. Please try again in 15 minutes." },
+        429
+      );
     }
 
     const owner = env.GITHUB_OWNER || "df-companion";
@@ -266,9 +294,10 @@ export default {
       return jsonResponse({ ok: false, error: "Relay is not configured yet." }, 503);
     }
 
-    const version = String(clean.app_version || "0.2.0").slice(0, 32);
+    const version = sanitizeInline(clean.app_version || "0.2.0", 32) || "0.2.0";
     let attachmentUrl = "";
     let attachmentSizeKb = 0;
+    let storedKey = "";
     if (
       typeof clean.attachment_zip_base64 === "string" &&
       clean.attachment_zip_base64.trim().length > 0 &&
@@ -279,43 +308,70 @@ export default {
         return jsonResponse({ ok: false, error: decoded.error }, decoded.status || 400);
       }
       const storedName = `${generateReportId()}.zip`;
-      await env.REPORTS_BUCKET.put(`reports/${storedName}`, decoded.bytes, {
-        httpMetadata: {
-          contentType: "application/zip",
-          contentDisposition: `attachment; filename="${storedName}"`,
-        },
-        customMetadata: {
-          app_version: version,
-          uploaded_at: new Date().toISOString(),
-        },
-      });
+      storedKey = `reports/${storedName}`;
+      try {
+        await env.REPORTS_BUCKET.put(storedKey, decoded.bytes, {
+          httpMetadata: {
+            contentType: "application/zip",
+            contentDisposition: `attachment; filename="${storedName}"`,
+          },
+          customMetadata: {
+            app_version: version,
+            uploaded_at: new Date().toISOString(),
+          },
+        });
+      } catch {
+        return jsonResponse({ ok: false, error: "Failed to store attachment" }, 502);
+      }
       attachmentUrl = `${url.origin}/files/${storedName}`;
       attachmentSizeKb = Math.max(1, Math.round(decoded.bytes.byteLength / 1024));
     }
 
-    const ghResp = await fetch(`https://api.github.com/repos/${owner}/${repo}/issues`, {
-      method: "POST",
-      headers: {
-        Authorization: `Bearer ${token}`,
-        Accept: "application/vnd.github+json",
-        "User-Agent": "df-companion-report-relay/1.0",
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify({
-        title: `[In-App] v${version}: ${title}`,
-        body: formatIssueBody(clean, { attachmentUrl, attachmentSizeKb }),
-        labels: ["bug", "in-app-report"],
-      }),
-    });
+    const cleanupStored = async () => {
+      if (storedKey && env.REPORTS_BUCKET) {
+        try {
+          await env.REPORTS_BUCKET.delete(storedKey);
+        } catch {
+          return;
+        }
+      }
+    };
+
+    let ghResp;
+    try {
+      ghResp = await fetch(`https://api.github.com/repos/${owner}/${repo}/issues`, {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${token}`,
+          Accept: "application/vnd.github+json",
+          "User-Agent": "df-companion-report-relay/1.0",
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          title: `[In-App] v${version}: ${title}`,
+          body: formatIssueBody(clean, { attachmentUrl, attachmentSizeKb }),
+          labels: ["bug", "in-app-report"],
+        }),
+      });
+    } catch {
+      await cleanupStored();
+      return jsonResponse({ ok: false, error: "Failed to reach GitHub API" }, 502);
+    }
 
     if (!ghResp.ok) {
+      await cleanupStored();
       return jsonResponse(
         { ok: false, error: `GitHub API returned HTTP ${ghResp.status}` },
         502
       );
     }
 
-    const issue = await ghResp.json();
+    let issue;
+    try {
+      issue = await ghResp.json();
+    } catch {
+      return jsonResponse({ ok: false, error: "Invalid response from GitHub API" }, 502);
+    }
     return jsonResponse(
       {
         ok: true,
