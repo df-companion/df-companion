@@ -933,7 +933,7 @@ class MiniHudOverlay(QWidget):
         countdown = "EXPIRED" if timer_state.is_expired else format_countdown(remaining)
         name = timer_state.timer.name
         if len(name) > MAX_TIMER_NAME_CHARS:
-            name = name[: MAX_TIMER_NAME_CHARS - 1].rstrip() + "…"
+            name = name[: MAX_TIMER_NAME_CHARS - 3].rstrip() + "..."
         _, grew = self._set_label_text(self._timer_label, f"{name} | {countdown}")
         if grew:
             self._grow_to_fit_text()

@@ -1643,26 +1643,43 @@ class DFTrackerApp(QObject):
         *,
         include_last_crop: bool = False,
         opener: Optional[Callable[..., Any]] = None,
+        update_status: bool = True,
+        _precollected: Optional[dict[str, Any]] = None,
     ) -> BugReportSubmissionResult:
-        diag_settings = self._collect_diagnostic_settings()
-        perf_snap = self.perf_monitor.snapshot()
-        spikes = self.perf_monitor.spikes()
-        ocr_lines = self.dashboard.ocr_debug_lines(limit=80)
-        recent_errs = list(self._recent_errors)
-        display_info = self._collect_display_info()
-        attachment_bytes: Optional[bytes] = None
-        attachment_filename = ""
-        if include_diagnostics:
+        if _precollected is not None:
+            diag_settings = _precollected["diag_settings"]
+            perf_snap = _precollected["perf_snap"]
+            spikes = _precollected["spikes"]
+            ocr_lines = _precollected["ocr_lines_80"]
+            ocr_lines_200 = _precollected["ocr_lines_200"]
+            recent_errs = _precollected["recent_errs"]
+            display_info = _precollected["display_info"]
+            last_crop_path = _precollected["last_crop_path"]
+            endpoint = _precollected["endpoint"]
+        else:
+            diag_settings = self._collect_diagnostic_settings()
+            perf_snap = self.perf_monitor.snapshot()
+            spikes = self.perf_monitor.spikes()
+            ocr_lines = self.dashboard.ocr_debug_lines(limit=80)
+            ocr_lines_200 = self.dashboard.ocr_debug_lines(limit=200)
+            recent_errs = list(self._recent_errors)
+            display_info = self._collect_display_info()
             last_crop_path = (
                 self._find_last_loot_crop_path() if include_last_crop else None
             )
+            endpoint = str(
+                self._settings.get("bug_report_endpoint") or DEFAULT_BUG_REPORT_ENDPOINT
+            ).strip()
+        attachment_bytes: Optional[bytes] = None
+        attachment_filename = ""
+        if include_diagnostics:
             attachment_bytes = build_bug_report_zip_bytes(
                 app_version=__version__,
                 settings=diag_settings,
                 perf_snapshot=perf_snap,
                 spikes=spikes,
                 tracer=self.tracer,
-                ocr_debug_lines=self.dashboard.ocr_debug_lines(limit=200),
+                ocr_debug_lines=ocr_lines_200,
                 recent_errors=recent_errs,
                 display_info=display_info,
                 include_last_crop=bool(include_last_crop),
@@ -1685,21 +1702,19 @@ class DFTrackerApp(QObject):
             attachment_zip_bytes=attachment_bytes,
             attachment_filename=attachment_filename,
         )
-        endpoint = str(
-            self._settings.get("bug_report_endpoint") or DEFAULT_BUG_REPORT_ENDPOINT
-        ).strip()
         result = submit_bug_report(
             endpoint,
             payload,
             app_version=__version__,
             opener=opener,
         )
-        status_msg = (
-            f"{result.message} {result.issue_url}".strip()
-            if result.ok and result.issue_url
-            else result.message
-        )
-        self.dashboard.set_bug_report_status(status_msg)
+        if update_status:
+            status_msg = (
+                f"{result.message} {result.issue_url}".strip()
+                if result.ok and result.issue_url
+                else result.message
+            )
+            self.dashboard.set_bug_report_status(status_msg)
         return result
 
     def _on_bug_report_finished(self, ok: bool, message: str) -> None:
@@ -1711,10 +1726,32 @@ class DFTrackerApp(QObject):
         dlg = BugReportDialog(self.dashboard, theme=self.dashboard._theme)
         self._bug_report_dialog = dlg
 
+        def _clear_dialog(*_args: object) -> None:
+            if self._bug_report_dialog is dlg:
+                self._bug_report_dialog = None
+
+        dlg.finished.connect(_clear_dialog)
+
         def _handle_submit(
             title: str, description: str, steps: str, include_diag: bool
         ) -> None:
             include_crop = dlg.include_last_crop_checkbox.isChecked()
+            precollected: dict[str, Any] = {
+                "diag_settings": self._collect_diagnostic_settings(),
+                "perf_snap": self.perf_monitor.snapshot(),
+                "spikes": self.perf_monitor.spikes(),
+                "ocr_lines_80": self.dashboard.ocr_debug_lines(limit=80),
+                "ocr_lines_200": self.dashboard.ocr_debug_lines(limit=200),
+                "recent_errs": list(self._recent_errors),
+                "display_info": self._collect_display_info(),
+                "last_crop_path": (
+                    self._find_last_loot_crop_path() if include_crop else None
+                ),
+                "endpoint": str(
+                    self._settings.get("bug_report_endpoint")
+                    or DEFAULT_BUG_REPORT_ENDPOINT
+                ).strip(),
+            }
 
             def _worker() -> None:
                 res = self.submit_in_app_bug_report(
@@ -1723,6 +1760,8 @@ class DFTrackerApp(QObject):
                     steps,
                     include_diagnostics=include_diag,
                     include_last_crop=include_crop,
+                    update_status=False,
+                    _precollected=precollected,
                 )
                 msg = (
                     f"{res.message} {res.issue_url}".strip()
@@ -1791,10 +1830,15 @@ class DFTrackerApp(QObject):
         return url
 
     def export_performance_trace(self, path: Optional[Union[str, Path]] = None) -> Path:
+        base_dir = (
+            default_data_dir()
+            if str(self._db_path) == ":memory:"
+            else Path(self._db_path).parent
+        )
         out_path = (
             Path(path)
             if path is not None
-            else Path(self._db_path).parent / f"df_companion_trace_{int(self._clock())}.json"
+            else base_dir / f"df_companion_trace_{int(self._clock())}.json"
         )
         return self.tracer.export_chrome_trace_json(out_path)
 

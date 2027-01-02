@@ -1487,6 +1487,7 @@ class DashboardWindow(QMainWindow):
         self.history_tag_filter.addItem("All Tags", "")
         self.history_tag_filter.setMinimumWidth(160)
         self.history_tag_filter.currentIndexChanged.connect(self._on_history_filter_changed)
+        self._guard_wheel(self.history_tag_filter)
         bar_layout.addWidget(self.history_tag_filter)
 
         self.history_refresh_button = QPushButton("Refresh", bar)
@@ -2599,7 +2600,7 @@ class DashboardWindow(QMainWindow):
         self.overlay_group.setStyleSheet(
             f"QGroupBox {{ border: 2px solid {accent}; border-radius: 6px; margin-top: 6px; }}"
         )
-        QTimer.singleShot(4000, lambda: self.overlay_group.setStyleSheet(""))
+        QTimer.singleShot(4000, self.overlay_group, lambda: self.overlay_group.setStyleSheet(""))
 
     def _set_loot_view_mode(self, mode: int) -> None:
         idx = 1 if mode == 1 else 0

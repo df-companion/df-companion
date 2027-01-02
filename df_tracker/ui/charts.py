@@ -1282,7 +1282,10 @@ class PriceHistoryChartWidget(QWidget):
         span_days = t_span / 86400.0
         ts_fmt = "%m/%d" if span_days >= 2.0 else "%m/%d %H:%M"
         if x_labels == 1:
-            dt = datetime.fromtimestamp(t_min).strftime(ts_fmt)
+            try:
+                dt = datetime.fromtimestamp(t_min).strftime(ts_fmt)
+            except (OSError, OverflowError, ValueError):
+                dt = "--"
             painter.setPen(QColor(t.chart_axis))
             painter.drawText(
                 QRectF(plot.center().x() - 48.0, plot.bottom() + 4.0, 96.0, 18.0),
@@ -1294,7 +1297,10 @@ class PriceHistoryChartWidget(QWidget):
                 frac = i / (x_labels - 1)
                 ts_val = t_min + frac * t_span
                 lx_pos = plot.left() + frac * plot.width()
-                dt = datetime.fromtimestamp(ts_val).strftime(ts_fmt)
+                try:
+                    dt = datetime.fromtimestamp(ts_val).strftime(ts_fmt)
+                except (OSError, OverflowError, ValueError):
+                    dt = "--"
                 painter.setPen(QColor(t.chart_axis))
                 align = Qt.AlignmentFlag.AlignCenter
                 rect_x = lx_pos - 46.0
@@ -1407,7 +1413,10 @@ class PriceHistoryChartWidget(QWidget):
             painter.setPen(QPen(QColor(t.text_primary), 1.5))
             painter.drawEllipse(QPointF(hx, hy), 4.5, 4.5)
 
-            dt_full = datetime.fromtimestamp(hp.timestamp).strftime("%Y-%m-%d %H:%M")
+            try:
+                dt_full = datetime.fromtimestamp(hp.timestamp).strftime("%Y-%m-%d %H:%M")
+            except (OSError, OverflowError, ValueError):
+                dt_full = "--"
             avg_str = f"${hp.avg_price:,}" if hp.avg_price is not None and hp.avg_price > 0 else "--"
             parts = [
                 dt_full,
