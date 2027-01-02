@@ -38,7 +38,7 @@
 ## Quick Install (Windows)
 
 ### Option A: Portable Release (Recommended — No Python Required)
-1. Download **`DF-Companion-v0.3.0-win64-portable.zip`** from the [Releases](https://github.com/df-companion/df-companion/releases) page.
+1. Download **`DF-Companion-v0.3.1-win64-portable.zip`** from the [Releases](https://github.com/df-companion/df-companion/releases) page.
 2. Extract it anywhere (e.g. `C:\Games\DF Companion\`).
 3. Double-click **`install_desktop_shortcut.bat`** to create a **DF Companion** shortcut with its proper icon on your Desktop.
 4. Double-click the **DF Companion** Desktop icon to launch! *(All data is stored portably inside `data\` next to `DF Companion.exe`.)*
@@ -96,7 +96,7 @@ Click any shortcut box in **Settings → Global Hotkeys** to record a new keybin
 
 ```powershell
 .venv\Scripts\python.exe -m pip install pyinstaller
-powershell -NoProfile -ExecutionPolicy Bypass -File scripts\build_portable.ps1 -Version 0.3.0
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts\build_portable.ps1 -Version 0.3.1
 ```
 
 ## Contributing & License

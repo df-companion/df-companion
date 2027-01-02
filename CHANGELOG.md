@@ -3,6 +3,12 @@
 All notable changes to DF Companion are documented in this file.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Semantic Versioning](https://semver.org/).
 
+## [0.3.1] - 2027-01-02
+
+### Fixed
+- **Colored Mastercrafted loot OCR**: added max-channel luminance preprocessing (`preprocess_loot_crop()`) so blue, yellow, and green item names (e.g. `6/0/8 MASTERCRAFTED IMMOLATOR AD`) stay bright against dark loot modals (14/14 = 100% on real saved loot crops).
+- **Manual loot capture (`Alt+Shift+F`) fallback**: unrecognized loot crops with readable text are now still logged as `Unknown Item` with raw OCR text and screenshot attached so they can be corrected in 1 click and saved as an alias.
+
 ## [0.3.0] - 2027-01-01
 
 ### Added
