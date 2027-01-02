@@ -1,0 +1,321 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>DF Companion — Use-at-Your-Own-Risk Disclaimer Options</title>
+  <style>
+    :root {
+      --bg: #0f0c0a;
+      --surface: #1a1511;
+      --card: #221b15;
+      --border: #5a422b;
+      --accent: #d4943a;
+      --danger: #d95a3d;
+      --danger-bg: rgba(217, 90, 61, 0.14);
+      --ok: #57d947;
+      --text: #f3ece2;
+      --muted: #b3a492;
+      --font: "Segoe UI", system-ui, -apple-system, sans-serif;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      padding: 20px;
+      background: var(--bg);
+      color: var(--text);
+      font-family: var(--font);
+      line-height: 1.45;
+    }
+    h1 { margin: 0 0 4px; font-size: 20px; }
+    .subtitle { margin: 0 0 16px; color: var(--muted); font-size: 13px; }
+    .bar {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px;
+      align-items: center;
+      margin-bottom: 16px;
+      padding: 10px 12px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+    }
+    .bar-group { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+    .bar-label { font-size: 11px; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); margin-right: 4px; }
+    button.tab, button.state-btn {
+      background: var(--card);
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 6px 10px;
+      font-size: 12px;
+      cursor: pointer;
+    }
+    button.tab.active { background: var(--accent); color: #140f0a; border-color: var(--accent); font-weight: 700; }
+    button.state-btn.active { border-color: var(--ok); color: var(--ok); font-weight: 600; }
+    .spacer { flex: 1; }
+    .grid {
+      display: grid;
+      grid-template-columns: minmax(0, 620px) minmax(240px, 1fr);
+      gap: 18px;
+      align-items: start;
+    }
+    @media (max-width: 900px) { .grid { grid-template-columns: 1fr; } }
+    .window {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      overflow: hidden;
+      box-shadow: 0 14px 40px rgba(0,0,0,0.45);
+    }
+    .titlebar {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      padding: 8px 14px;
+      background: #14100d;
+      border-bottom: 1px solid #382a1c;
+      font-size: 12px;
+      color: var(--muted);
+    }
+    .win-body { padding: 18px 20px; }
+    .win-title { margin: 0 0 8px; font-size: 19px; font-weight: 800; }
+    .card {
+      background: var(--card);
+      border: 1px solid #3f3021;
+      border-radius: 8px;
+      padding: 12px 14px;
+      margin-top: 12px;
+      font-size: 13px;
+    }
+    .disclaimer {
+      background: var(--danger-bg);
+      border: 1px solid rgba(217, 90, 61, 0.55);
+      border-radius: 8px;
+      padding: 10px 12px;
+      margin-top: 12px;
+      font-size: 12.5px;
+    }
+    .disclaimer strong { color: #ff8c73; }
+    .compact-banner {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      background: var(--danger-bg);
+      border-bottom: 1px solid rgba(217, 90, 61, 0.45);
+      padding: 7px 14px;
+      font-size: 12px;
+    }
+    .checkbox-row {
+      display: flex;
+      gap: 8px;
+      align-items: flex-start;
+      margin-top: 12px;
+      font-size: 12.5px;
+      cursor: pointer;
+    }
+    .footer {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      padding: 12px 20px;
+      border-top: 1px solid #382a1c;
+      font-size: 12px;
+      color: var(--muted);
+    }
+    .btn {
+      padding: 7px 14px;
+      border-radius: 6px;
+      border: 1px solid var(--border);
+      background: var(--card);
+      color: var(--text);
+      font-size: 12.5px;
+      cursor: pointer;
+    }
+    .btn.primary { background: var(--accent); color: #140f0a; border-color: var(--accent); font-weight: 700; }
+    .btn:disabled { opacity: 0.45; cursor: not-allowed; }
+    .tradeoffs {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 14px 16px;
+      font-size: 13px;
+    }
+    .tradeoffs h2 { margin: 0 0 8px; font-size: 15px; }
+    .tradeoffs ul { margin: 6px 0 0; padding-left: 18px; }
+    .tradeoffs li { margin-bottom: 6px; }
+    .badge {
+      display: inline-block;
+      padding: 2px 7px;
+      border-radius: 4px;
+      font-size: 10.5px;
+      font-weight: 700;
+      letter-spacing: 0.04em;
+      background: rgba(87, 217, 71, 0.16);
+      color: var(--ok);
+      margin-left: 6px;
+    }
+    .muted { color: var(--muted); font-size: 12.5px; }
+    .overflow-box { max-width: 340px; }
+    .toast {
+      margin-top: 10px;
+      padding: 8px 10px;
+      border-radius: 6px;
+      background: #2b2118;
+      border: 1px solid var(--accent);
+      font-size: 12px;
+      color: var(--text);
+    }
+  </style>
+</head>
+<body>
+  <h1>DF Companion — Disclaimer UI Options</h1>
+  <p class="subtitle">Preview how the "Use at Your Own Risk" disclaimer appears across the Welcome Wizard and Settings before changing production layouts.</p>
+
+  <div class="bar">
+    <div class="bar-group">
+      <span class="bar-label">Option</span>
+      <button class="tab active" data-opt="a">Option A: Welcome Card (Default)</button>
+      <button class="tab" data-opt="b">Option B: Acknowledge Checkbox</button>
+      <button class="tab" data-opt="c">Option C: Banner + Settings</button>
+    </div>
+    <div class="spacer"></div>
+    <div class="bar-group">
+      <span class="bar-label">State</span>
+      <button class="state-btn active" data-state="populated">Populated</button>
+      <button class="state-btn" data-state="empty">First Run</button>
+      <button class="state-btn" data-state="loading">Saving</button>
+      <button class="state-btn" data-state="error">Unacknowledged</button>
+      <button class="state-btn" data-state="overflow">Narrow / Long</button>
+    </div>
+  </div>
+
+  <div class="grid">
+    <div id="preview"></div>
+    <aside class="tradeoffs" id="tradeoffs"></aside>
+  </div>
+
+  <script>
+    let currentOpt = "a";
+    let currentState = "populated";
+    let ackChecked = false;
+
+    const TRADEOFFS = {
+      a: `
+        <h2>Option A: Welcome Card Notice <span class="badge">RECOMMENDED</span></h2>
+        <p class="muted">A clear, calm callout card on Step 1 of the existing 6-step Welcome Wizard, plus a 1-line reminder in Settings → Diagnostics &amp; Support.</p>
+        <ul>
+          <li><strong>Strength:</strong> Minimal friction, zero new popups, immediately visible to every new user without blocking automated smoke tests or keyboard users.</li>
+          <li><strong>Tradeoff:</strong> Does not force an extra checkbox click before continuing.</li>
+          <li><strong>Best fit:</strong> Small open-source companion where honest transparency matters more than clickwrap ceremony.</li>
+        </ul>
+      `,
+      b: `
+        <h2>Option B: Acknowledge Checkbox Gate</h2>
+        <p class="muted">Disables the <em>Next</em> button on Step 1 until the user checks "I understand this is an unofficial tool."</p>
+        <ul>
+          <li><strong>Strength:</strong> Strongest explicit acknowledgment on first launch.</li>
+          <li><strong>Tradeoff:</strong> Adds friction on first run and requires extra state handling in onboarding tests and skips.</li>
+          <li><strong>Best fit:</strong> If community feedback asks for explicit opt-in confirmation before tracking starts.</li>
+        </ul>
+      `,
+      c: `
+        <h2>Option C: Persistent Top Banner + Settings</h2>
+        <p class="muted">Shows a dismissible strip across the top of the dashboard in addition to the Settings notice.</p>
+        <ul>
+          <li><strong>Strength:</strong> Visible even if a user skips the Welcome Wizard on first run.</li>
+          <li><strong>Tradeoff:</strong> Eats vertical space on smaller screens and can feel noisy once read.</li>
+          <li><strong>Best fit:</strong> High-risk beta builds or temporary policy-change warnings.</li>
+        </ul>
+      `,
+    };
+
+    function render() {
+      const isNarrow = currentState === "overflow";
+      const isSaving = currentState === "loading";
+      const isError = currentState === "error";
+      const isFirstRun = currentState === "empty";
+      const statusText = isFirstRun
+        ? "Tip: Launch Dead Frontier in Windowed or Borderless mode before calibrating."
+        : "Dead Frontier client detected (1280×720) — ready to calibrate.";
+      const longCopy = isNarrow
+        ? " Note: Rules for third-party overlays, OCR companions, and screen readers may vary across Dead Frontier patches, events, or administrator reviews."
+        : "";
+      const nextDisabled =
+        isSaving || (currentOpt === "b" && (isError || (!ackChecked && currentState !== "populated")));
+
+      const topBanner =
+        currentOpt === "c"
+          ? `<div class="compact-banner"><span><strong>Unofficial Tool:</strong> Use at your own risk — read-only screen capture only.</span><button class="btn" onclick="alert('Dismissed for this session')">Dismiss</button></div>`
+          : "";
+
+      const disclaimerBlock = `
+        <div class="disclaimer">
+          <strong>Unofficial Tool — Use at Your Own Risk:</strong>
+          Dead Frontier no longer formally approves player-made scripts or tools, and enforcement rules can be ambiguous.
+          DF Companion only captures pixels like a screenshot (zero game actions), but using any third-party tool is strictly at your own risk.${longCopy}
+        </div>
+      `;
+
+      const checkboxBlock =
+        currentOpt === "b"
+          ? `<label class="checkbox-row"><input type="checkbox" ${ackChecked || currentState === "populated" ? "checked" : ""} onchange="ackChecked=this.checked; render();" /><span>I understand DF Companion is unofficial and I use it at my own risk.</span></label>`
+          : "";
+
+      const feedback = isError
+        ? `<div class="toast">Please confirm the notice before continuing.</div>`
+        : isSaving
+        ? `<div class="toast">Saving preference locally to SQLite…</div>`
+        : "";
+
+      document.getElementById("preview").innerHTML = `
+        <div class="window ${isNarrow ? "overflow-box" : ""}">
+          <div class="titlebar">
+            <span>Welcome to DF Companion — v0.3.1</span>
+            <span>Read-Only · Local SQLite</span>
+          </div>
+          ${topBanner}
+          <div class="win-body">
+            <h2 class="win-title">Track Dead Frontier in Real Time</h2>
+            <p class="muted" style="margin:0;">
+              DF Companion works just like taking a screenshot — it never touches, edits, or modifies Dead Frontier's game files or your account. Everything runs locally on your PC.
+            </p>
+            ${disclaimerBlock}
+            <div class="card">${statusText}</div>
+            ${checkboxBlock}
+            ${feedback}
+          </div>
+          <div class="footer">
+            <span>Step 1 of 6</span>
+            <div style="display:flex; gap:8px;">
+              <button class="btn">Skip</button>
+              <button class="btn" disabled>Back</button>
+              <button class="btn primary" ${nextDisabled ? "disabled" : ""}>${isSaving ? "Saving…" : "Next"}</button>
+            </div>
+          </div>
+        </div>
+      `;
+      document.getElementById("tradeoffs").innerHTML = TRADEOFFS[currentOpt];
+    }
+
+    document.querySelectorAll(".tab").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        document.querySelectorAll(".tab").forEach((b) => b.classList.remove("active"));
+        btn.classList.add("active");
+        currentOpt = btn.dataset.opt;
+        render();
+      });
+    });
+    document.querySelectorAll(".state-btn").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        document.querySelectorAll(".state-btn").forEach((b) => b.classList.remove("active"));
+        btn.classList.add("active");
+        currentState = btn.dataset.state;
+        render();
+      });
+    });
+    render();
+  </script>
+</body>
+</html>
