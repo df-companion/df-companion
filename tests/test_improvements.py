@@ -1627,3 +1627,68 @@ def test_manual_loot_trigger_emits_unknown_item_when_ocr_text_unparsed(
     assert events[0].loot.item_name == "Unknown Item"
     assert events[0].loot.raw_text == "ITEM FOUND"
     assert events[0].loot_crop_path != ""
+
+
+def test_history_refresh_avoids_quadratic_resize_and_stays_fast() -> None:
+    import os
+    import time
+    from PySide6.QtWidgets import QApplication, QHeaderView
+    from df_tracker.core.models import LootEventRecord, LootKind, SessionRecord
+    from df_tracker.ui.dashboard import DashboardWindow
+
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    app = QApplication.instance() or QApplication([])
+    dash = DashboardWindow()
+    dash.show()
+
+    sessions_header = dash.history_table.horizontalHeader()
+    for col in range(dash.history_table.columnCount()):
+        assert sessions_header.sectionResizeMode(col) != QHeaderView.ResizeMode.ResizeToContents
+
+    loot_header = dash.history_loot_table.horizontalHeader()
+    for col in range(dash.history_loot_table.columnCount()):
+        assert loot_header.sectionResizeMode(col) != QHeaderView.ResizeMode.ResizeToContents
+
+    sessions = [
+        SessionRecord(
+            id=i + 1,
+            started_at=1_798_000_000.0 + i * 600.0,
+            ended_at=1_798_000_300.0 + i * 600.0,
+            active_seconds=300.0,
+            tag="Grind" if i % 2 == 0 else "Loot",
+            start_level=100,
+            end_level=101,
+            net_xp=50_000 + i * 100,
+            session_xp_per_hour=600_000.0,
+            cash_gained=10_000 + i,
+            loot_scrap_total=25_000,
+            loot_market_total=40_000,
+            deaths=0,
+        )
+        for i in range(200)
+    ]
+    loot_events = [
+        LootEventRecord(
+            id=i + 1,
+            session_id=1,
+            timestamp=1_798_000_000.0 + i,
+            kind=LootKind.ITEM.value,
+            item_name=f"Test Item {i}",
+            quantity=1,
+            scrap_value=1_000 + i,
+            market_value=2_000 + i,
+            best_action="SELL",
+        )
+        for i in range(200)
+    ]
+
+    t0 = time.perf_counter()
+    dash.update_history_sessions(sessions, available_tags=["Grind", "Loot"])
+    dash.update_history_detail(sessions[0], [], loot_events)
+    app.processEvents()
+    elapsed = time.perf_counter() - t0
+
+    assert dash.history_table.rowCount() == 200
+    assert dash.history_loot_table.rowCount() == 200
+    assert elapsed < 1.0
+    dash.close()

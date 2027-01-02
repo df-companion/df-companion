@@ -1536,8 +1536,20 @@ class DashboardWindow(QMainWindow):
         self.history_table.verticalHeader().setVisible(False)
         self.history_table.setItemDelegate(_RoomyCellDelegate(self.history_table))
         sessions_header = self.history_table.horizontalHeader()
-        sessions_header.setSectionResizeMode(QHeaderView.ResizeMode.ResizeToContents)
+        sessions_header.setSectionResizeMode(QHeaderView.ResizeMode.Interactive)
         sessions_header.setSectionResizeMode(3, QHeaderView.ResizeMode.Stretch)
+        for col, width in (
+            (0, 54),
+            (1, 145),
+            (2, 86),
+            (4, 82),
+            (5, 100),
+            (6, 96),
+            (7, 92),
+            (8, 164),
+            (9, 64),
+        ):
+            self.history_table.setColumnWidth(col, width)
         self.history_table.itemSelectionChanged.connect(self._on_history_selection_changed)
         splitter.addWidget(self.history_table)
 
@@ -1566,8 +1578,15 @@ class DashboardWindow(QMainWindow):
         self.history_loot_table.setAlternatingRowColors(True)
         self.history_loot_table.verticalHeader().setVisible(False)
         loot_header = self.history_loot_table.horizontalHeader()
-        loot_header.setSectionResizeMode(QHeaderView.ResizeMode.ResizeToContents)
+        loot_header.setSectionResizeMode(QHeaderView.ResizeMode.Interactive)
         loot_header.setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
+        for col, width in (
+            (1, 56),
+            (2, 96),
+            (3, 96),
+            (4, 90),
+        ):
+            self.history_loot_table.setColumnWidth(col, width)
         detail_split.addWidget(self.history_loot_table)
         detail_split.setSizes([540, 480])
 
@@ -2848,6 +2867,7 @@ class DashboardWindow(QMainWindow):
                 self.history_tag_filter.blockSignals(False)
 
         self.history_table.blockSignals(True)
+        self.history_table.setUpdatesEnabled(False)
         try:
             self.history_table.setRowCount(len(sessions))
             for row_idx, rec in enumerate(sessions):
@@ -2922,6 +2942,7 @@ class DashboardWindow(QMainWindow):
             if sessions:
                 self.history_table.selectRow(0)
         finally:
+            self.history_table.setUpdatesEnabled(True)
             self.history_table.blockSignals(False)
 
         if sessions and sessions[0].id is not None:
@@ -2973,38 +2994,44 @@ class DashboardWindow(QMainWindow):
             ]
         )
 
-        self.history_loot_table.setRowCount(len(loot_events))
-        for idx, ev in enumerate(loot_events):
-            is_cash = ev.kind == LootKind.CASH.value
-            name_item = _make_readonly_item(ev.item_name)
-            name_item.setToolTip(ev.item_name)
-            self.history_loot_table.setItem(idx, 0, name_item)
-            self.history_loot_table.setItem(
-                idx,
-                1,
-                _make_readonly_item(str(ev.quantity), align=Qt.AlignmentFlag.AlignCenter),
-            )
-            self.history_loot_table.setItem(
-                idx,
-                2,
-                _make_readonly_item(
-                    f"${ev.cash_value if is_cash else ev.scrap_value:,}",
-                    align=Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignRight,
-                ),
-            )
-            self.history_loot_table.setItem(
-                idx,
-                3,
-                _make_readonly_item(
-                    "—" if is_cash else f"${ev.market_value:,}",
-                    align=Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignRight,
-                ),
-            )
-            self.history_loot_table.setItem(
-                idx,
-                4,
-                _make_readonly_item(ev.best_action or "—", align=Qt.AlignmentFlag.AlignCenter),
-            )
+        self.history_loot_table.blockSignals(True)
+        self.history_loot_table.setUpdatesEnabled(False)
+        try:
+            self.history_loot_table.setRowCount(len(loot_events))
+            for idx, ev in enumerate(loot_events):
+                is_cash = ev.kind == LootKind.CASH.value
+                name_item = _make_readonly_item(ev.item_name)
+                name_item.setToolTip(ev.item_name)
+                self.history_loot_table.setItem(idx, 0, name_item)
+                self.history_loot_table.setItem(
+                    idx,
+                    1,
+                    _make_readonly_item(str(ev.quantity), align=Qt.AlignmentFlag.AlignCenter),
+                )
+                self.history_loot_table.setItem(
+                    idx,
+                    2,
+                    _make_readonly_item(
+                        f"${ev.cash_value if is_cash else ev.scrap_value:,}",
+                        align=Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignRight,
+                    ),
+                )
+                self.history_loot_table.setItem(
+                    idx,
+                    3,
+                    _make_readonly_item(
+                        "—" if is_cash else f"${ev.market_value:,}",
+                        align=Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignRight,
+                    ),
+                )
+                self.history_loot_table.setItem(
+                    idx,
+                    4,
+                    _make_readonly_item(ev.best_action or "—", align=Qt.AlignmentFlag.AlignCenter),
+                )
+        finally:
+            self.history_loot_table.setUpdatesEnabled(True)
+            self.history_loot_table.blockSignals(False)
 
     def update_window_status(
         self,

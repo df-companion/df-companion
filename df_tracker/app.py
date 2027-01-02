@@ -1356,15 +1356,25 @@ class DFTrackerApp(QObject):
         return self.db.get_session(sid)
 
     def refresh_history(self) -> None:
+        t0 = time.perf_counter()
         all_sessions = self.db.list_sessions()
         tags = [s.tag for s in all_sessions if s.tag]
         if self._history_tag_filter:
-            filtered = self.db.list_sessions(tag=self._history_tag_filter)
+            filtered = [s for s in all_sessions if s.tag == self._history_tag_filter]
         else:
             filtered = all_sessions
         self.dashboard.update_history_sessions(filtered, available_tags=tags)
         if not filtered:
             self.dashboard.update_history_detail(None, [], [])
+        elapsed_ms = (time.perf_counter() - t0) * 1000.0
+        if elapsed_ms >= 50.0:
+            self.perf_monitor.record_ui_ms(elapsed_ms)
+            with self.tracer.start_span(
+                "ui.refresh_history",
+                category="ui",
+                attributes={"sessions": len(filtered), "duration_ms": round(elapsed_ms, 1)},
+            ):
+                pass
 
     def _on_history_tag_filter_changed(self, tag: str) -> None:
         self._history_tag_filter = str(tag or "").strip()
