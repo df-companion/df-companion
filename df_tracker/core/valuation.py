@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import replace
+import math
 import time
 from typing import Callable, Optional, Protocol, Sequence
 
@@ -96,9 +97,11 @@ def money_per_hour_history(
             next_event += 1
         # Looted cash also raises on-hand cash, so take the larger instead of adding both.
         total = max(sample.cash_gained, looted_cash) + loot_value
-        rates.append(
-            total * 3600.0 / sample.active_seconds if sample.active_seconds > 0 else 0.0
-        )
+        if sample.active_seconds > 0.0 and math.isfinite(sample.active_seconds):
+            rate = (total * 3600.0) / sample.active_seconds
+            rates.append(rate if math.isfinite(rate) else 0.0)
+        else:
+            rates.append(0.0)
     return rates
 
 

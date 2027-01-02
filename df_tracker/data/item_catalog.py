@@ -77,10 +77,10 @@ def _extract_years(norm_key: str) -> tuple[str, ...]:
 
 
 def _extract_numeric_signature(norm_key: str) -> tuple[str, ...]:
-    # Undo OCR letter/digit confusions (0->o, 1->i) strictly when adjacent to letters
-    # so "CHRISTMASST0CKING2024" keeps signature ("2024",) instead of ("0", "2024").
-    cleaned = re.sub(r"(?<=[a-z])0|0(?=[a-z])", "o", norm_key)
-    cleaned = re.sub(r"(?<=[a-z])1|1(?=[a-z])", "i", cleaned)
+    # Undo OCR letter/digit confusions (0->o, 1->i) strictly when bounded by letters
+    # on both sides so "CHRISTMASST0CKING2024" keeps ("2024",) while "AA-12" / "10 Gauge" stay intact.
+    cleaned = re.sub(r"(?<=[a-z])0(?=[a-z])", "o", norm_key)
+    cleaned = re.sub(r"(?<=[a-z])1(?=[a-z])", "i", cleaned)
     return tuple(_DIGIT_GROUP_RE.findall(cleaned))
 
 
@@ -224,14 +224,14 @@ class ItemCatalog:
         return added
 
     def reload_aliases(self) -> None:
-        self._aliases.clear()
+        new_aliases: dict[str, str] = {}
+        if self._db is not None:
+            for record in self._db.list_ocr_aliases():
+                alias_key = normalize_alias_key(record.raw_text)
+                if alias_key:
+                    new_aliases[alias_key] = record.canonical_name
+        self._aliases = new_aliases
         self._session_match_cache.clear()
-        if self._db is None:
-            return
-        for record in self._db.list_ocr_aliases():
-            alias_key = normalize_alias_key(record.raw_text)
-            if alias_key:
-                self._aliases[alias_key] = record.canonical_name
 
     def learn_alias(
         self, raw_text: str, canonical_name: str, timestamp: Optional[float] = None
@@ -267,8 +267,8 @@ class ItemCatalog:
             return None
 
         alias_key = normalize_alias_key(raw_text)
-        if alias_key in self._aliases:
-            target_name = self._aliases[alias_key]
+        target_name = self._aliases.get(alias_key)
+        if target_name is not None:
             target_item = self.get_item(target_name)
             if target_item is None:
                 target_item = CatalogItem(

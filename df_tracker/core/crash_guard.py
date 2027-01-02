@@ -137,10 +137,13 @@ def install_crash_handlers(
             except Exception:
                 pass
 
+    handle_ref: list[CrashGuardHandle] = []
+
     def _sys_hook(exc_type: Any, exc_value: Any, exc_tb: Any) -> None:
         _format_and_record("Unhandled exception", exc_type, exc_value, exc_tb)
-        if prev_sys_hook is not None:
-            prev_sys_hook(exc_type, exc_value, exc_tb)
+        target = handle_ref[0]._prev_sys_hook if handle_ref else prev_sys_hook
+        if target is not None:
+            target(exc_type, exc_value, exc_tb)
 
     def _thread_hook(args: Any) -> None:
         thread_name = getattr(getattr(args, "thread", None), "name", "worker")
@@ -150,12 +153,9 @@ def install_crash_handlers(
             args.exc_value,
             args.exc_traceback,
         )
-        if prev_thread_hook is not None:
-            prev_thread_hook(args)
-
-    sys.excepthook = _sys_hook
-    if hasattr(threading, "excepthook"):
-        threading.excepthook = _thread_hook
+        target = handle_ref[0]._prev_thread_hook if handle_ref else prev_thread_hook
+        if target is not None:
+            target(args)
 
     handle = CrashGuardHandle(
         log_path=log_path,
@@ -167,6 +167,10 @@ def install_crash_handlers(
         _sys_hook=_sys_hook,
         _thread_hook=_thread_hook,
     )
+    handle_ref.append(handle)
     with _HOOK_LOCK:
         _HOOK_STACK.append(handle)
+    sys.excepthook = _sys_hook
+    if hasattr(threading, "excepthook"):
+        threading.excepthook = _thread_hook
     return handle

@@ -1153,10 +1153,10 @@ class DFTrackerApp(QObject):
 
     def _record_ocr_timing(self, ms: float) -> None:
         now = float(self._clock())
-        snap = self.session_engine.snapshot(now)
+        elapsed = self.session_engine._active_seconds_at(now)
         self.perf_monitor.record_ocr_ms(
             ms,
-            elapsed_seconds=snap.active_seconds,
+            elapsed_seconds=elapsed,
             memory_mb=get_process_memory_mb(),
             timestamp=now,
         )
@@ -1754,21 +1754,24 @@ class DFTrackerApp(QObject):
             }
 
             def _worker() -> None:
-                res = self.submit_in_app_bug_report(
-                    title,
-                    description,
-                    steps,
-                    include_diagnostics=include_diag,
-                    include_last_crop=include_crop,
-                    update_status=False,
-                    _precollected=precollected,
-                )
-                msg = (
-                    f"{res.message} {res.issue_url}".strip()
-                    if res.ok and res.issue_url
-                    else res.message
-                )
-                self._bug_report_finished_signal.emit(res.ok, msg)
+                try:
+                    res = self.submit_in_app_bug_report(
+                        title,
+                        description,
+                        steps,
+                        include_diagnostics=include_diag,
+                        include_last_crop=include_crop,
+                        update_status=False,
+                        _precollected=precollected,
+                    )
+                    msg = (
+                        f"{res.message} {res.issue_url}".strip()
+                        if res.ok and res.issue_url
+                        else res.message
+                    )
+                    self._bug_report_finished_signal.emit(res.ok, msg)
+                except Exception as exc:
+                    self._bug_report_finished_signal.emit(False, f"Bug report failed: {exc}")
 
             threading.Thread(
                 target=_worker, name="df-bug-report-submit", daemon=True
@@ -2001,6 +2004,12 @@ class DFTrackerApp(QObject):
         self._shutting_down = True
         if self._ui_timer.isActive():
             self._ui_timer.stop()
+        if self._active_snipper is not None:
+            try:
+                self._active_snipper.close()
+            except Exception:
+                pass
+            self._active_snipper = None
         if self._capture_worker is not None:
             self._capture_worker.stop()
         if self._price_fetcher is not None:

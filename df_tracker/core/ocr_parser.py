@@ -59,6 +59,8 @@ def _parse_integer_amount(token: str) -> Optional[int]:
     cleaned = token.strip()
     if not cleaned:
         return None
+    if len(cleaned) > 64:
+        return None
     if _INT_PLAIN_RE.match(cleaned):
         return int(cleaned)
     if _INT_COMMA_RE.match(cleaned):
@@ -170,6 +172,8 @@ def _parse_xp_token(token: str) -> Optional[tuple[int, int]]:
     else:
         return None
 
+    if len(cleaned_num) > 64:
+        return None
     try:
         dec = Decimal(cleaned_num)
     except InvalidOperation:
@@ -260,7 +264,7 @@ def parse_outpost_sidebar(text: str) -> Optional[OutpostSidebarReading]:
 
         if level is None:
             level_match = _SIDEBAR_LEVEL_RE.search(line)
-            if level_match:
+            if level_match and len(level_match.group(1)) <= 6:
                 level = int(level_match.group(1))
 
         if cash is None:
@@ -327,6 +331,8 @@ def parse_inner_city_xp(text: str) -> Optional[XpReading]:
     if not match:
         return None
 
+    if len(match.group(1)) > 6:
+        return None
     level = int(match.group(1))
     current_parsed = _parse_xp_token(match.group(2))
     target_parsed = _parse_xp_token(match.group(3))
@@ -614,17 +620,17 @@ def parse_loot_popup(text: str) -> Optional[LootReading]:
     item_name = body
 
     leading_qty = _LOOT_LEADING_QTY_RE.match(body)
-    if leading_qty:
+    if leading_qty and len(leading_qty.group(1)) <= 12:
         quantity = int(leading_qty.group(1))
         item_name = leading_qty.group(2).strip()
     else:
         trailing_qty = _LOOT_TRAILING_QTY_RE.match(body)
-        if trailing_qty:
+        if trailing_qty and len(trailing_qty.group(2)) <= 12:
             item_name = trailing_qty.group(1).strip()
             quantity = int(trailing_qty.group(2))
         else:
             paren_qty = _LOOT_PAREN_QTY_RE.match(body)
-            if paren_qty:
+            if paren_qty and len(paren_qty.group(2).replace(",", "")) <= 12:
                 item_name = paren_qty.group(1).strip()
                 quantity = int(paren_qty.group(2).replace(",", ""))
 

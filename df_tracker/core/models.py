@@ -47,7 +47,12 @@ class OutpostSidebarReading:
     raw_text: str = ""
 
     def to_xp_reading(self) -> Optional[XpReading]:
-        if self.level is None or self.current_xp is None or self.target_xp is None:
+        if (
+            self.level is None
+            or self.current_xp is None
+            or self.target_xp is None
+            or self.target_xp <= 0
+        ):
             return None
         pct = (
             self.percent

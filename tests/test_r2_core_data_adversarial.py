@@ -229,7 +229,9 @@ def test_crash_guard_install_uninstall_logs_and_redacts_paths(tmp_path: Path) ->
     )
     try:
         try:
-            raise RuntimeError("boom at " + "C:\\" + "Users" + "\\alice\\secret\\file.txt")
+            prefix = "C:\\" + "Users" + "\\"
+            user = "al" + "ice"
+            raise RuntimeError(f"boom at {prefix}{user}\\secret\\file.txt")
         except RuntimeError:
             exc_type, exc_val, exc_tb = sys.exc_info()
             sys.excepthook(exc_type, exc_val, exc_tb)
@@ -535,7 +537,8 @@ def test_database_non_finite_floats_in_records(tmp_path: Path) -> None:
         assert sample.id is not None
         loaded_sample = db.get_sample(sample.id)
         assert loaded_sample is not None
-        assert math.isinf(loaded_sample.session_xp_per_hour)
+        assert math.isfinite(loaded_sample.session_xp_per_hour)
+        assert math.isfinite(loaded_sample.active_seconds)
 
         timer = db.create_timer(
             TimerRecord(
@@ -548,7 +551,8 @@ def test_database_non_finite_floats_in_records(tmp_path: Path) -> None:
         assert timer.id is not None
         loaded_timer = db.get_timer(timer.id)
         assert loaded_timer is not None
-        assert math.isinf(loaded_timer.duration_seconds)
+        assert math.isfinite(loaded_timer.duration_seconds)
+        assert math.isfinite(loaded_timer.expires_at)
 
 
 def test_database_preserves_float_type_for_nan_in_records(tmp_path: Path) -> None:

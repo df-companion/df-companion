@@ -139,12 +139,20 @@ def to_diff_gray(image: Union[Image.Image, np.ndarray]) -> np.ndarray:
         if arr.ndim == 2 and arr.dtype == np.uint8:
             return arr
         if arr.ndim == 3:
+            if arr.shape[2] == 0:
+                return np.zeros((arr.shape[0], arr.shape[1]), dtype=np.uint8)
             if arr.shape[2] == 1:
                 arr = arr[..., 0]
             elif arr.shape[2] >= 3:
-                r = arr[..., 0].astype(np.uint16)
-                g = arr[..., 1].astype(np.uint16)
-                b = arr[..., 2].astype(np.uint16)
+                rgb = arr[..., :3]
+                if np.issubdtype(rgb.dtype, np.floating):
+                    rgb = np.where(np.isfinite(rgb), rgb, 0.0)
+                    if rgb.size > 0 and float(rgb.max()) <= 1.0 and float(rgb.min()) >= 0.0:
+                        rgb = rgb * 255.0
+                    rgb = np.clip(rgb, 0.0, 255.0)
+                r = rgb[..., 0].astype(np.uint16)
+                g = rgb[..., 1].astype(np.uint16)
+                b = rgb[..., 2].astype(np.uint16)
                 return ((r * 77 + g * 150 + b * 29) >> 8).astype(np.uint8)
             else:
                 arr = arr[..., 0]

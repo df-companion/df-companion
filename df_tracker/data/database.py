@@ -352,20 +352,20 @@ class Database:
                 """,
                 (
                     sample.session_id,
-                    sample.timestamp,
-                    sample.active_seconds,
+                    _finite_float(sample.timestamp),
+                    _finite_float(sample.active_seconds),
                     sample.level,
                     sample.current_xp,
                     sample.target_xp,
                     sample.xp_gained,
                     sample.xp_lost,
                     sample.net_xp,
-                    sample.session_xp_per_hour,
-                    sample.rolling_xp_per_hour,
+                    _finite_float(sample.session_xp_per_hour),
+                    _finite_float(sample.rolling_xp_per_hour),
                     sample.cash,
                     sample.cash_gained,
-                    sample.session_cash_per_hour,
-                    sample.rolling_cash_per_hour,
+                    _finite_float(sample.session_cash_per_hour),
+                    _finite_float(sample.rolling_cash_per_hour),
                 ),
             )
             self._conn.execute(
@@ -420,20 +420,20 @@ class Database:
                 """,
                 (
                     sample.session_id,
-                    sample.timestamp,
-                    sample.active_seconds,
+                    _finite_float(sample.timestamp),
+                    _finite_float(sample.active_seconds),
                     sample.level,
                     sample.current_xp,
                     sample.target_xp,
                     sample.xp_gained,
                     sample.xp_lost,
                     sample.net_xp,
-                    sample.session_xp_per_hour,
-                    sample.rolling_xp_per_hour,
+                    _finite_float(sample.session_xp_per_hour),
+                    _finite_float(sample.rolling_xp_per_hour),
                     sample.cash,
                     sample.cash_gained,
-                    sample.session_cash_per_hour,
-                    sample.rolling_cash_per_hour,
+                    _finite_float(sample.session_cash_per_hour),
+                    _finite_float(sample.rolling_cash_per_hour),
                 ),
             )
             return replace(sample, id=cursor.lastrowid)
@@ -468,20 +468,20 @@ class Database:
                 """,
                 (
                     sample.session_id,
-                    sample.timestamp,
-                    sample.active_seconds,
+                    _finite_float(sample.timestamp),
+                    _finite_float(sample.active_seconds),
                     sample.level,
                     sample.current_xp,
                     sample.target_xp,
                     sample.xp_gained,
                     sample.xp_lost,
                     sample.net_xp,
-                    sample.session_xp_per_hour,
-                    sample.rolling_xp_per_hour,
+                    _finite_float(sample.session_xp_per_hour),
+                    _finite_float(sample.rolling_xp_per_hour),
                     sample.cash,
                     sample.cash_gained,
-                    sample.session_cash_per_hour,
-                    sample.rolling_cash_per_hour,
+                    _finite_float(sample.session_cash_per_hour),
+                    _finite_float(sample.rolling_cash_per_hour),
                     sample.id,
                 ),
             )
@@ -974,9 +974,9 @@ class Database:
                 (
                     timer.name,
                     timer.category,
-                    timer.duration_seconds,
-                    timer.started_at,
-                    timer.expires_at,
+                    _finite_float(timer.duration_seconds),
+                    _finite_float(timer.started_at),
+                    _finite_float(timer.expires_at),
                     int(timer.is_active),
                     int(timer.alerted_5m),
                     int(timer.alerted_1m),
@@ -1017,9 +1017,9 @@ class Database:
                 (
                     timer.name,
                     timer.category,
-                    timer.duration_seconds,
-                    timer.started_at,
-                    timer.expires_at,
+                    _finite_float(timer.duration_seconds),
+                    _finite_float(timer.started_at),
+                    _finite_float(timer.expires_at),
                     int(timer.is_active),
                     int(timer.alerted_5m),
                     int(timer.alerted_1m),
@@ -1159,17 +1159,19 @@ def export_sessions_csv(
         writer = csv.DictWriter(handle, fieldnames=SESSION_CSV_HEADERS)
         writer.writeheader()
         for session in sessions:
-            active_hours = session.active_seconds / 3600.0 if session.active_seconds > 0 else 0.0
-            total_scrap_per_hour = (
-                (session.cash_gained + session.loot_scrap_total) / active_hours
-                if active_hours > 0.0
+            active_hours = (
+                session.active_seconds / 3600.0
+                if session.active_seconds > 0.0 and math.isfinite(session.active_seconds)
                 else 0.0
             )
-            total_market_per_hour = (
-                (session.cash_gained + session.loot_market_total) / active_hours
-                if active_hours > 0.0
-                else 0.0
-            )
+            if active_hours > 0.0:
+                scrap_rate = (session.cash_gained + session.loot_scrap_total) / active_hours
+                market_rate = (session.cash_gained + session.loot_market_total) / active_hours
+                total_scrap_per_hour = scrap_rate if math.isfinite(scrap_rate) else 0.0
+                total_market_per_hour = market_rate if math.isfinite(market_rate) else 0.0
+            else:
+                total_scrap_per_hour = 0.0
+                total_market_per_hour = 0.0
             writer.writerow(
                 {
                     "session_id": session.id if session.id is not None else "",

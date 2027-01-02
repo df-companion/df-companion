@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import math
 from dataclasses import replace
 import time
 from typing import Callable, Optional, Protocol
@@ -37,7 +38,10 @@ class TimerStore(Protocol):
 
 def seconds_until_next_boss_cycle(now: float) -> float:
     # Dead Frontier 1 boss cycles reset every UTC top of the hour (:00:00).
-    remainder = float(now) % 3_600.0
+    current = float(now)
+    if not math.isfinite(current):
+        return 3_600.0
+    remainder = current % 3_600.0
     if remainder <= 0.0 or remainder >= 3_600.0:
         return 3_600.0
     return 3_600.0 - remainder

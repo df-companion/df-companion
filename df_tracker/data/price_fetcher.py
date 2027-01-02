@@ -35,11 +35,11 @@ class BackgroundPriceFetcher:
         self._thread: Optional[threading.Thread] = None
 
     def request(self, item_name: str, trade_zone: str, *, force: bool = False) -> None:
-        if self._stop_event.is_set():
-            return
         key = (item_name, trade_zone)
         now = self._clock()
         with self._lock:
+            if self._stop_event.is_set():
+                return
             # Unlisted items never reach the price cache, so remember attempts to avoid re-asking on every recalculation.
             last = self._requested_at.get(key)
             if not force and last is not None and now - last < self._retry_after:
@@ -98,4 +98,7 @@ class BackgroundPriceFetcher:
         if client.is_in_cooldown():
             self._forget(key)
         elif record is not None and not self._stop_event.is_set():
-            self._on_price()
+            try:
+                self._on_price()
+            except Exception:
+                return

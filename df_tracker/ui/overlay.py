@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import math
 import sys
 from typing import Mapping, Optional, Protocol, Union
 
@@ -105,7 +106,10 @@ def normalize_overlay_status(raw_status: str) -> str:
 
 
 def format_duration_hms(seconds: float) -> str:
-    total = max(0, int(round(float(seconds))))
+    val = float(seconds)
+    if not math.isfinite(val):
+        return "00:00:00"
+    total = max(0, int(round(val)))
     hours, rem = divmod(total, 3600)
     minutes, secs = divmod(rem, 60)
     return f"{hours:02d}:{minutes:02d}:{secs:02d}"
@@ -114,9 +118,12 @@ def format_duration_hms(seconds: float) -> str:
 def format_eta_compact(seconds: Optional[float]) -> str:
     if seconds is None:
         return "--"
-    if seconds <= 0.0:
+    val = float(seconds)
+    if not math.isfinite(val):
+        return "--"
+    if val <= 0.0:
         return "READY"
-    total = int(round(float(seconds)))
+    total = int(round(val))
     hours, rem = divmod(total, 3600)
     minutes, secs = divmod(rem, 60)
     if hours > 0:
@@ -127,7 +134,10 @@ def format_eta_compact(seconds: Optional[float]) -> str:
 
 
 def format_countdown(seconds: float) -> str:
-    total = max(0, int(round(float(seconds))))
+    val = float(seconds)
+    if not math.isfinite(val):
+        return "00:00"
+    total = max(0, int(round(val)))
     hours, rem = divmod(total, 3600)
     minutes, secs = divmod(rem, 60)
     if hours > 0:
@@ -571,6 +581,8 @@ class MiniHudOverlay(QWidget):
 
         if entry is None:
             self._set_label_text(self._last_loot_label, "Ready")
+            self._last_loot_label.setProperty("_fb_state", None)
+            self._last_loot_label.setStyleSheet("")
             self._last_verdict_text = "Waiting for loot..."
             self._last_verdict_style = ""
             self._set_label_text(self._loot_verdict_label, self._last_verdict_text)
@@ -591,6 +603,7 @@ class MiniHudOverlay(QWidget):
             self._last_loot_label,
             f"{name}{qty_sfx} | ${val:,}",
         )
+        self._last_loot_label.setProperty("_fb_state", None)
         self._last_loot_label.setStyleSheet("")
         label, state = evaluate_loot_verdict(
             val,
