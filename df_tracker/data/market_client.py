@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 import json
+import math
 import time
 from typing import Any, Callable, Mapping, Optional, Protocol
 import urllib.error
@@ -269,10 +270,22 @@ class DFProfilerMarketClient:
         current = self._clock() if now is None else float(now)
         return current < self._cooldown_until
 
+    def _parse_retry_after(self, retry_after_raw: str) -> float:
+        try:
+            parsed = float(retry_after_raw)
+        except (TypeError, ValueError):
+            return self._rate_limit_cooldown_seconds
+        if not math.isfinite(parsed):
+            return self._rate_limit_cooldown_seconds
+        return min(86_400.0, max(1.0, parsed))
+
     def _enforce_request_spacing(self) -> None:
         if self._last_request_at is None:
             return
         elapsed = self._clock() - self._last_request_at
+        if elapsed < 0.0:
+            self._sleep(self._min_request_interval)
+            return
         remaining = self._min_request_interval - elapsed
         if remaining > 0.0:
             self._sleep(remaining)
@@ -333,11 +346,7 @@ class DFProfilerMarketClient:
         self.last_status_code = response.status_code
         if response.status_code == 429:
             retry_after_raw = response.header("Retry-After", "")
-            try:
-                retry_secs = max(1.0, float(retry_after_raw))
-            except ValueError:
-                retry_secs = self._rate_limit_cooldown_seconds
-            self._record_cooldown(retry_secs)
+            self._record_cooldown(self._parse_retry_after(retry_after_raw))
             return cached
 
         if response.status_code != 200:
@@ -410,11 +419,7 @@ class DFProfilerMarketClient:
         self.last_status_code = response.status_code
         if response.status_code == 429:
             retry_after_raw = response.header("Retry-After", "")
-            try:
-                retry_secs = max(1.0, float(retry_after_raw))
-            except ValueError:
-                retry_secs = self._rate_limit_cooldown_seconds
-            self._record_cooldown(retry_secs)
+            self._record_cooldown(self._parse_retry_after(retry_after_raw))
             return {}
 
         if response.status_code != 200:

@@ -3,9 +3,11 @@ from __future__ import annotations
 import argparse
 import gzip
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
+import tempfile
 import time
 from typing import Mapping
 
@@ -217,7 +219,17 @@ def write_gzip_json(path: Path, payload: Mapping) -> int:
     path.parent.mkdir(parents=True, exist_ok=True)
     encoded = json.dumps(payload, separators=(",", ":")).encode("utf-8")
     compressed = gzip.compress(encoded, compresslevel=9)
-    path.write_bytes(compressed)
+    fd, tmp_name = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.", suffix=".tmp")
+    try:
+        with os.fdopen(fd, "wb") as handle:
+            handle.write(compressed)
+        os.replace(tmp_name, path)
+    except Exception:
+        try:
+            os.unlink(tmp_name)
+        except OSError:
+            pass
+        raise
     return len(compressed)
 
 

@@ -181,9 +181,11 @@ def test_price_history_chart_widget_and_market_tab() -> None:
     ]
     chart.set_data("AA-12", pts, scrap_value=30_000, range_label="All")
     chart.repaint()
+    pos = QPointF(chart.width() * 0.6, chart.height() * 0.5)
     move = QMouseEvent(
         QMouseEvent.Type.MouseMove,
-        QPointF(chart.width() * 0.6, chart.height() * 0.5),
+        pos,
+        chart.mapToGlobal(pos),
         Qt.MouseButton.NoButton,
         Qt.MouseButton.NoButton,
         Qt.KeyboardModifier.NoModifier,

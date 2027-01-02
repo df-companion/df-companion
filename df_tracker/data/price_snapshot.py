@@ -178,7 +178,7 @@ class PriceSnapshotClient:
             return 0
 
         count = self._db.bulk_upsert_price_cache(records)
-        if new_etag:
+        if new_etag and count > 0:
             self._db.set_setting(etag_key, str(new_etag), timestamp=self._clock())
         return count
 
@@ -206,7 +206,7 @@ class PriceSnapshotClient:
             return 0
 
         count = self._db.bulk_insert_price_history(points)
-        if new_etag:
+        if new_etag and count > 0:
             self._db.set_setting(etag_key, str(new_etag), timestamp=self._clock())
         return count
 

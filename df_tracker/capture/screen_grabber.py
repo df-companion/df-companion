@@ -371,7 +371,7 @@ def preprocess_white_hud_crop(
 def _default_mss_factory() -> Any:
     import mss
 
-    return mss.mss()
+    return mss.MSS()
 
 
 class ScreenGrabber:

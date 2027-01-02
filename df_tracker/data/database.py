@@ -1125,6 +1125,15 @@ LOOT_CSV_HEADERS = [
 ]
 
 
+_CSV_FORMULA_PREFIXES = ("=", "+", "-", "@", "\t", "\r")
+
+
+def _csv_safe(value: str) -> str:
+    if value and value.startswith(_CSV_FORMULA_PREFIXES):
+        return "'" + value
+    return value
+
+
 def export_sessions_csv(
     output_path: Union[Path, str], sessions: Iterable[SessionRecord]
 ) -> Path:
@@ -1152,7 +1161,7 @@ def export_sessions_csv(
                     "started_at": session.started_at,
                     "ended_at": session.ended_at if session.ended_at is not None else "",
                     "active_seconds": round(session.active_seconds, 2),
-                    "tag": session.tag,
+                    "tag": _csv_safe(session.tag),
                     "start_level": session.start_level if session.start_level is not None else "",
                     "end_level": session.end_level if session.end_level is not None else "",
                     "xp_gained": session.xp_gained,
@@ -1169,7 +1178,7 @@ def export_sessions_csv(
                     "loot_market_total": session.loot_market_total,
                     "total_scrap_per_hour": round(total_scrap_per_hour, 2),
                     "total_market_per_hour": round(total_market_per_hour, 2),
-                    "notes": session.notes,
+                    "notes": _csv_safe(session.notes),
                 }
             )
     return path
@@ -1190,16 +1199,16 @@ def export_loot_log_csv(
                     "session_id": event.session_id,
                     "timestamp": event.timestamp,
                     "kind": event.kind,
-                    "item_name": event.item_name,
-                    "raw_ocr_text": event.raw_ocr_text,
+                    "item_name": _csv_safe(event.item_name),
+                    "raw_ocr_text": _csv_safe(event.raw_ocr_text),
                     "quantity": event.quantity,
                     "cash_value": event.cash_value,
                     "scrap_total": event.scrap_value,
                     "market_sell_total": event.market_value,
-                    "best_action": event.best_action,
+                    "best_action": _csv_safe(event.best_action),
                     "confidence": event.confidence,
                     "corrected": event.corrected,
-                    "crop_path": event.crop_path,
+                    "crop_path": _csv_safe(event.crop_path),
                 }
             )
     return path
