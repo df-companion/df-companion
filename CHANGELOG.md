@@ -3,6 +3,14 @@
 All notable changes to DF Companion are documented in this file.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Semantic Versioning](https://semver.org/).
 
+## [0.3.2] - 2027-01-02
+
+### Fixed
+- **History tab refresh freeze**: replaced `QHeaderView.ResizeMode.ResizeToContents` with `Interactive` + roomy default column widths and `setUpdatesEnabled(False/True)` batching on `history_table` and `history_loot_table`, cutting real-DB refresh time from **30+ seconds** down to **15–17 ms** (**25–32 ms** with paint).
+
+### Added
+- **Unofficial / Use-at-Your-Own-Risk disclaimers**: surfaced plain-language unofficial-tool notices on Step 1 of Onboarding, in `Settings → Diagnostics & Support`, and across `README.md` and `SECURITY.md` (plus community post drafts in `docs/community-posts.md`).
+
 ## [0.3.1] - 2027-01-02
 
 ### Fixed

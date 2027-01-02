@@ -407,7 +407,7 @@ def submit_bug_report(
     endpoint_url: str,
     payload: Mapping[str, Any],
     *,
-    app_version: str = "0.3.1",
+    app_version: str = "0.3.2",
     timeout: float = 20.0,
     opener: Optional[Callable[..., Any]] = None,
 ) -> BugReportSubmissionResult:
